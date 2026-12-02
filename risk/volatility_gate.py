@@ -136,16 +136,22 @@ class VolatilityRegimeGate:
         cond_hourly_vol = baseline_std
         model_used = "EWMA"
         if HAS_ARCH and len(rets) >= 48:
-            try:
-                am = arch_model(rets * 100.0, vol="Garch", p=1, q=1, dist="normal", rescale=False)
-                res = am.fit(disp="off", show_warning=False)
-                fcast = res.forecast(horizon=1, reindex=False)
-                next_var = float(fcast.variance.values[-1, 0])
-                cond_hourly_vol = max(math.sqrt(max(next_var, 1e-10)) / 100.0, 1e-5)
-                model_used = "GARCH(1,1)"
-            except Exception:
+            fitted = False
+            for o_order, label in ((1, "GJR-GARCH(1,1)"), (0, "GARCH(1,1)")):
+                try:
+                    am = arch_model(rets * 100.0, vol="Garch", p=1, o=o_order, q=1, dist="normal", rescale=False)
+                    res = am.fit(disp="off", show_warning=False)
+                    fcast = res.forecast(horizon=1, reindex=False)
+                    next_var = float(fcast.variance.values[-1, 0])
+                    if math.isfinite(next_var) and next_var > 0:
+                        cond_hourly_vol = max(math.sqrt(next_var) / 100.0, 1e-5)
+                        model_used = label
+                        fitted = True
+                        break
+                except Exception:
+                    continue
+            if not fitted:
                 cond_hourly_vol = baseline_std
-
         ann_vol = cond_hourly_vol * math.sqrt(8760)
 
         # 24-Hour Cornish-Fisher Fat-Tail 95% VaR
