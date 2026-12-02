@@ -1,4 +1,4 @@
-﻿"""
+"""
 Institutional Crypto Investment Engine (ICIE) - Phase B GARCH(1,1) & Fat-Tail VaR Regime Gate
 Fetches real hourly OHLC candles from Luno /api/exchange/1/candles to compute GARCH(1,1) MLE
 conditional volatility, Cornish-Fisher fat-tail 95% VaR, EWMA shock ratios, and dynamic
@@ -104,6 +104,21 @@ class VolatilityRegimeGate:
             except (requests.RequestException, RuntimeError) as exc:
                 last_err = exc
                 time.sleep(2 ** attempt)
+
+        # Public hourly fallback (log returns are scale-invariant for GARCH/VaR estimation)
+        yf_map = {"XBTNGN": "BTC-USD", "ETHNGN": "ETH-USD", "SOLNGN": "SOL-USD"}
+        yf_ticker = yf_map.get(pair.upper())
+        if yf_ticker:
+            try:
+                import yfinance as yf
+                hist = yf.Ticker(yf_ticker).history(period="14d", interval="1h")
+                if not hist.empty and "Close" in hist.columns:
+                    closes = [float(x) for x in hist["Close"].dropna().tolist() if float(x) > 0]
+                    if len(closes) >= 24:
+                        logger.info(f"Using public hourly fallback ({yf_ticker}) for {pair} GARCH/VaR ({len(closes)} bars).")
+                        return closes[-hours:]
+            except Exception as yf_exc:
+                logger.warning(f"Public fallback failed for {pair}: {yf_exc}")
 
         raise RuntimeError(f"Candle fetch failed after retries for {pair}: {last_err}")
     @staticmethod
@@ -248,3 +263,4 @@ class VolatilityRegimeGate:
                 "vol_scalar": 0.5,
                 "reason": f"Candle fetch fallback: {str(e)}",
             }
+
