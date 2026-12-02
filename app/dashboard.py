@@ -1,4 +1,4 @@
-﻿"""
+"""
 Institutional Crypto Investment Engine (ICIE) - Enterprise Intelligence Dashboard (v2.4)
 Author: Bamidele & Associates
 """
@@ -65,12 +65,12 @@ luno_key = (st.secrets.get("LUNO_API_KEY_ID") or os.environ.get("LUNO_API_KEY_ID
 luno_secret = (st.secrets.get("LUNO_API_KEY_SECRET") or os.environ.get("LUNO_API_KEY_SECRET") or "").strip()
 
 if not luno_key or not luno_secret:
-    st.error("🚨 Luno API credentials not detected in Streamlit secrets. Live telemetry and execution are locked.")
+    st.error("[ALERT] Luno API credentials not detected in Streamlit secrets. Live telemetry and execution are locked.")
 
 connector = LunoConnector(luno_key, luno_secret) if (luno_key and luno_secret) else None
 order_executor = InstitutionalOrderExecutor(connector, circuit_breaker) if connector else None
 rebalancer = ICIERebalancer(connector, order_executor) if (connector and order_executor) else None
-live_execution_armed = st.sidebar.checkbox("🛡️ Arm Live Luno Order Execution", value=False)
+live_execution_armed = st.sidebar.checkbox("Arm Live Luno Order Execution", value=False)
 
 
 def _atomic_write_json(target_path: str, payload: dict) -> None:
@@ -140,13 +140,13 @@ try:
     raw_state = fetch_live_portfolio_valuation(connector) if connector else EMPTY_PORTFOLIO_STATE
     portfolio_state, schema_ok, schema_msg = validate_portfolio_state(raw_state, EMPTY_PORTFOLIO_STATE)
     if not schema_ok:
-        st.warning(f"⚠️ Portfolio Schema Validation Warning: {schema_msg}")
+        st.warning(f"[WARN] Portfolio Schema Validation Warning: {schema_msg}")
 except Exception as e:
     err_str = str(e).lower()
     if any(code in err_str for code in ("401", "403", "unauthorized", "forbidden", "invalid api")):
-        st.error(f"🔐 Luno Authentication Failure (Invalid/Revoked API Credentials): {e}")
+        st.error(f"[AUTH] Luno Authentication Failure (Invalid/Revoked API Credentials): {e}")
     else:
-        st.error(f"🌐 Luno Network / Exchange Connectivity Error: {e}")
+        st.error(f"[NET] Luno Network / Exchange Connectivity Error: {e}")
     portfolio_state = EMPTY_PORTFOLIO_STATE
 
 total_portfolio_val = float(portfolio_state.get("total_portfolio", Decimal("0")))
@@ -210,11 +210,11 @@ app_mode = st.sidebar.radio(
 
 preflight_results = run_preflight_checks(config, luno_key, luno_secret, DATA_DIR, os.path.join(repo_root, "trade_log.csv"))
 all_healthy = all(item["Healthy"] for item in preflight_results)
-with st.sidebar.expander(f"{'🟢' if all_healthy else '🟡'} System Pre-Flight Health ({sum(i['Healthy'] for i in preflight_results)}/7)", expanded=not all_healthy):
+with st.sidebar.expander(f"{'[OK]' if all_healthy else '[WARN]'} System Pre-Flight Health ({sum(i['Healthy'] for i in preflight_results)}/7)", expanded=not all_healthy):
     for item in preflight_results:
         st.caption(f"{'✅' if item['Healthy'] else '❌'} **{item['Check']}**: {item['Detail']}")
 
-if st.sidebar.button("🔄 Clear Cache & Refresh Feed"):
+if st.sidebar.button("Clear Cache & Refresh Feed"):
     st.cache_data.clear()
     st.rerun()
 m1, m2, m3, m4 = st.columns(4)
@@ -257,47 +257,48 @@ log_path = os.path.join(repo_root, "trade_log.csv")
 trade_log_df = pd.read_csv(log_path) if os.path.exists(log_path) else pd.DataFrame()
 
 if app_mode == "Portfolio & Rebalancing Execution":
-    st.subheader("📊 Live Luno Portfolio Holdings, Drift & Phase B/C Protection")
+    st.subheader("Live Luno Portfolio Holdings, Drift & Phase B/C Protection")
     if hwm_status["breached"]:
-        st.error(f"🚨 PHASE C DRAWDOWN HALT: Active drawdown ({hwm_status['active_drawdown_pct']:.2f}%) breached 10% ceiling.")
+        st.error(f"[ALERT] PHASE C DRAWDOWN HALT: Active drawdown ({hwm_status['active_drawdown_pct']:.2f}%) breached 10% ceiling.")
     else:
-        st.success(f"✅ Phase C High-Water Mark Guard Active (Drawdown: {hwm_status['active_drawdown_pct']:.2f}% / 10.00% ceiling)")
+        st.success(f"[PASS] Phase C High-Water Mark Guard Active (Drawdown: {hwm_status['active_drawdown_pct']:.2f}% / 10.00% ceiling)")
     st.dataframe(holdings_df, width="stretch")
     st.plotly_chart(px.bar(holdings_df, x="Asset", y=["Actual_Weight_Pct", "Target_Weight_Pct"], barmode="group", title="Actual vs. Target Portfolio Allocation (%)"), width="stretch")
     st.markdown("### Manual Institutional Order Ticket")
     c1, c2, c3, c4 = st.columns(4)
     sel_pair = c1.selectbox("Pair", ["XBTNGN", "ETHNGN", "SOLNGN"])
     sel_side = c2.selectbox("Side", ["BUY", "SELL"])
-    notional = c3.number_input("Notional (NGN)", 500.0, 500000.0, 2500.0, 500.0)
+    notional = c3.number_input("Notional (NGN)", 3500.0, 500000.0, 3500.0, 500.0)
     coin_code = sel_pair.replace("NGN", "")
     spot_px = float(prices.get(coin_code, Decimal("0")))
     if c4.button("Execute Guarded Order"):
         if not live_execution_armed:
-            st.warning("Check '🛡️ Arm Live Luno Order Execution' in the sidebar first.")
+            st.warning("Check 'Arm Live Luno Order Execution' in the sidebar first.")
         elif sel_side == "BUY" and not regimes.get(coin_code, {}).get("safe_to_buy", True):
             st.error(f"Blocked by Phase B GARCH Gate: {regimes[coin_code]['reason']}")
         else:
             st.json(safe_execute_market_order(order_executor, sel_pair, sel_side, notional, spot_px))
 elif app_mode == "Phase B GARCH(1,1) & Fat-Tail VaR Gate":
-    st.subheader("🛡️ Live Phase B GARCH(1,1) MLE & Cornish-Fisher Fat-Tail 95% VaR Gate")
+    st.subheader("Live Phase B GARCH(1,1) MLE & Cornish-Fisher Fat-Tail 95% VaR Gate")
     for coin in ["XBT", "ETH", "SOL"]:
         r = regimes.get(coin, {})
         (st.success if r.get("safe_to_buy", True) else st.error)(f"**{r.get('pair', coin)} — {r.get('regime')}**: {r.get('reason')}")
     st.dataframe(regime_df, width="stretch")
-    st.download_button("📊 Download Full ICIE Excel Risk & Audit Workbook (.xlsx)", build_icie_excel(holdings_df, regime_df, trade_log_df), "Luno_ICIE_Institutional_Audit.xlsx")
+    st.download_button("Download Full ICIE Excel Risk & Audit Workbook (.xlsx)", build_icie_excel(holdings_df, regime_df, trade_log_df), "Luno_ICIE_Institutional_Audit.xlsx")
 elif app_mode == "GARCH Volatility & VaR Suite":
-    st.subheader("📈 Econometric GARCH & Multi-Asset VaR Suite")
+    st.subheader("Econometric GARCH & Multi-Asset VaR Suite")
     st.dataframe(holdings_df[["Asset", "Spot_Price_NGN", "Value_NGN", "GARCH_Ann_Vol_Pct", "CF_VaR_24h_Pct", "Vol_Scalar"]], width="stretch")
 elif app_mode == "Backtest Simulation Engine":
-    st.subheader("🧪 Historical Strategy Backtest Engine")
+    st.subheader("Historical Strategy Backtest Engine")
     st.dataframe(holdings_df, width="stretch")
 elif app_mode == "Market Regime & Attribution":
-    st.subheader("🧭 Market Regime & Performance Attribution")
+    st.subheader("Market Regime & Performance Attribution")
     st.dataframe(regime_df, width="stretch")
 elif app_mode == "SQLite & Autonomous Trade Log":
-    st.subheader("📜 Autonomous GitHub Actions Trade Log & SQLite Ledger")
+    st.subheader("Autonomous GitHub Actions Trade Log & SQLite Ledger")
     if not trade_log_df.empty:
         st.dataframe(trade_log_df.tail(50).iloc[::-1], width="stretch")
     ledger_df = fetch_audit_ledger()
     if ledger_df is not None and not ledger_df.empty:
         st.dataframe(ledger_df.tail(50), width="stretch")
+
