@@ -161,10 +161,10 @@ def evaluate_high_water_mark(current_portfolio_val: float, max_drawdown_pct: flo
         "drawdown_breached": breached,
         "treasury_reserve_active": treasury_reserve_active,
         "reason": (
-            f"PHASE C HWM GUARD TRIGGERED: Active drawdown {active_drawdown*100:.2f}% from peak ₦{peak_value:,.2f} "
+            f"PHASE C HWM GUARD TRIGGERED: Active drawdown {active_drawdown*100:.2f}% from peak NGN {peak_value:,.2f} "
             f"(>= {max_drawdown_pct*100:.0f}% limit). Holding cleared NGN cash."
             if breached else
-            f"HWM Guard Healthy: Current ₦{current_val:,.2f} vs Peak ₦{peak_value:,.2f} "
+            f"HWM Guard Healthy: Current NGN {current_val:,.2f} vs Peak NGN {peak_value:,.2f} "
             f"(Drawdown: {active_drawdown*100:.2f}% < {max_drawdown_pct*100:.0f}% limit)."
         )
     }
@@ -178,7 +178,7 @@ def log_audit(venue: str, asset: str, price: float, amount: float, units: str, s
             VALUES (?, ?, ?, ?, ?, ?, ?)
         ''', (timestamp, venue, asset, price, amount, units, status))
         conn.commit()
-    logger.info(f"Audit Log Recorded -> {asset} [{status}] Amount: ₦{amount:,.2f}")
+    logger.info(f"Audit Log Recorded -> {asset} [{status}] Amount: NGN {amount:,.2f}")
 
 
 def get_paper_portfolio(initial_cash: float, initial_units: dict) -> tuple:
@@ -255,3 +255,4 @@ def fetch_performance_attribution_ledger(limit: int = 20) -> pd.DataFrame:
     """Fetches stored monthly performance attribution reports."""
     with sqlite3.connect(DB_NAME, timeout=30) as conn:
         return pd.read_sql_query(f"SELECT * FROM performance_attribution ORDER BY id DESC LIMIT {limit}", conn)
+

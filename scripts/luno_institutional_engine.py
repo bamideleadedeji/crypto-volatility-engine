@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """
 ICIE Autonomous Institutional Engine (Luno Live Production Node v2.3)
 Author: Bamidele Adedeji, Principal Consultant (Bamidele & Associates)
@@ -189,12 +189,12 @@ def run_institutional_engine():
         default_seed_peak=float(config.get("seed_peak", 59848.50)),
     )
     logger.info(
-        f"[AUDIT] Live Portfolio Capital (TPV): ₦{total_portfolio:,.2f} | Free NGN: ₦{ngn_reserve:,.2f} | "
-        f"Peak HWM: ₦{hwm['peak_value']:,.2f} | Drawdown: {hwm['active_dd_pct']:.2f}%"
+        f"[AUDIT] Live Portfolio Capital (TPV): NGN {total_portfolio:,.2f} | Free NGN: NGN {ngn_reserve:,.2f} | "
+        f"Peak HWM: NGN {hwm['peak_value']:,.2f} | Drawdown: {hwm['active_dd_pct']:.2f}%"
     )
     logger.info(
-        f"[AUDIT] Live Holdings -> BTC: ₦{asset_vals.get('XBT', 0):,.2f} | "
-        f"ETH: ₦{asset_vals.get('ETH', 0):,.2f} | SOL: ₦{asset_vals.get('SOL', 0):,.2f}"
+        f"[AUDIT] Live Holdings -> BTC: NGN {asset_vals.get('XBT', 0):,.2f} | "
+        f"ETH: NGN {asset_vals.get('ETH', 0):,.2f} | SOL: NGN {asset_vals.get('SOL', 0):,.2f}"
     )
 
     for coin in ["XBT", "ETH", "SOL"]:
@@ -207,8 +207,8 @@ def run_institutional_engine():
 
     for coin, t_info in tickers.items():
         logger.info(
-            f"[ORDER BOOK] {t_info['pair']}: Bid ₦{t_info['bid']:,.2f} | "
-            f"Ask ₦{t_info['ask']:,.2f} | Spread {t_info['spread_pct']*100:.2f}%"
+            f"[ORDER BOOK] {t_info['pair']}: Bid NGN {t_info['bid']:,.2f} | "
+            f"Ask NGN {t_info['ask']:,.2f} | Spread {t_info['spread_pct']*100:.2f}%"
         )
 
     if hwm["breached"]:
@@ -238,7 +238,7 @@ def run_institutional_engine():
             pass
         return
 
-    logger.info(f"✅ Drift threshold breached (Max Drift: {max_drift*100:.2f}%). Initiating Live Cashless Self-Rebalance Sequence.")
+    logger.info(f"[OK] Drift threshold breached (Max Drift: {max_drift*100:.2f}%). Initiating Live Cashless Self-Rebalance Sequence.")
     try:
         rebalance_result = rebalancer.execute_rebalance(initial_state=portfolio_state)
         logger.info(f"[EXECUTION COMPLETE] ICIE Live Rebalance Result: {rebalance_result}")
@@ -257,4 +257,5 @@ def run_institutional_engine():
 
 if __name__ == "__main__":
     run_institutional_engine()
+
 
