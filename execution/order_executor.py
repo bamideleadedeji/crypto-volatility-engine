@@ -44,7 +44,7 @@ LUNO_PRICE_PRECISION = {
     "SOLXBT": Decimal("0.00001"),       # 5 decimals
 }
 
-MIN_ORDER_NGN = Decimal("50.00")
+MIN_ORDER_NGN = Decimal("3500.00")
 
 
 class InstitutionalOrderExecutor:
@@ -60,7 +60,7 @@ class InstitutionalOrderExecutor:
         self.connector = connector
         self.circuit_breaker = circuit_breaker
         self.daily_trades_count = 0
-        self.aggressive_limit_buffer = Decimal("0.0015")  # 0.15% aggressive price cross
+        self.aggressive_limit_buffer = Decimal("0.0000")  # Strict 0% Maker-only passive placement
 
     def execute_limit_order(
         self,
@@ -100,7 +100,7 @@ class InstitutionalOrderExecutor:
         limit_price = Decimal("0")
         order_hash = "uninitialized"
 
-        # 1. Enforce ICIE Constitution Rule 15: Minimum Order of NGN 50
+        # 1. Enforce ICIE Constitution Rule 15: Anti-Churn Minimum Order of NGN 3,500.00
         if resolved_val < MIN_ORDER_NGN:
             error_msg = f"Order value (NGN {estimated_val:,.2f}) is below strict minimum threshold of NGN {MIN_ORDER_NGN}."
             logger.warning(error_msg)
@@ -181,7 +181,7 @@ class InstitutionalOrderExecutor:
         if crypto_units < min_vol_limit or notional_ngn < MIN_ORDER_NGN:
             error_msg = (
                 f"Quantized order for {clean_pair} (vol={crypto_units}, notional=NGN {notional_ngn:,.2f}) "
-                f"is below Luno minimum base volume ({min_vol_limit}) or NGN 50 floor."
+                f"is below Luno minimum base volume ({min_vol_limit}) or NGN 3,500.00 anti-fee floor."
             )
             logger.warning(error_msg)
             log_audit(
@@ -288,3 +288,4 @@ class InstitutionalOrderExecutor:
     def execute_market_order(self, **kwargs) -> dict:
         """Alias routing market order calls through the validated limit-order executor."""
         return self.execute_limit_order(**kwargs)
+

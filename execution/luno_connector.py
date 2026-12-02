@@ -157,7 +157,7 @@ class LunoConnector:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
-    def post_order(self, pair: str, side: str, volume: Decimal, price: Decimal) -> dict:
+    def post_order(self, pair: str, side: str, volume: Decimal, price: Decimal, post_only: bool = True) -> dict:
         normalized_side = side.strip().upper()
         if normalized_side in ["BUY", "BID"]:
             luno_order_type = "BID"
@@ -183,3 +183,4 @@ class LunoConnector:
             return {"success": True, "data": res_data}
         except Exception as e:
             return {"success": False, "error": str(e)}
+
