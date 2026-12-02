@@ -1,6 +1,7 @@
 """
-Institutional Crypto Investment Engine (ICIE) - Smart Mid-Spread Cashless Rebalancer
-Target Allocation: BTC 50%, ETH 30%, SOL 20% | Maker-First Spread Capture, Volatility Gate & Phase C HWM Guard
+Institutional Crypto Investment Engine (ICIE) - Anti-Churn Cashless Rebalancer (v3.0)
+Target Allocation: BTC 50%, ETH 30%, SOL 20% | Strict Maker Execution, 10% Drift Band,
+₦3,500 Anti-Fee Floor, 24h Buy Cooldown, Bear-Market NGN Cash Shield & Phase C HWM Guard
 """
 
 import os
@@ -9,7 +10,7 @@ import time
 import sqlite3
 import logging
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from risk.volatility_gate import VolatilityRegimeGate
 
@@ -83,10 +84,10 @@ def evaluate_high_water_mark(current_portfolio_val: float, max_drawdown_pct: flo
         "drawdown_breached": breached,
         "treasury_reserve_active": treasury_reserve_active,
         "reason": (
-            f"PHASE C HWM GUARD TRIGGERED: Active drawdown {active_drawdown*100:.2f}% from peak ₦{peak_value:,.2f} "
+            f"PHASE C HWM GUARD TRIGGERED: Active drawdown {active_drawdown*100:.2f}% from peak NGN {peak_value:,.2f} "
             f"(>= {max_drawdown_pct*100:.0f}% limit). Holding cleared NGN cash."
             if breached else
-            f"HWM Guard Healthy: Current ₦{current_val:,.2f} vs Peak ₦{peak_value:,.2f} "
+            f"HWM Guard Healthy: Current NGN {current_val:,.2f} vs Peak NGN {peak_value:,.2f} "
             f"(Drawdown: {active_drawdown*100:.2f}% < {max_drawdown_pct*100:.0f}% limit)."
         )
     }
@@ -96,9 +97,14 @@ TARGET_WEIGHTS = {'XBT': Decimal('0.50'), 'ETH': Decimal('0.30'), 'SOL': Decimal
 MAX_WEIGHTS = {'XBT': Decimal('0.60'), 'ETH': Decimal('0.40'), 'SOL': Decimal('0.30')}
 MIN_BASE_VOLUMES = {'XBT': Decimal('0.000025'), 'ETH': Decimal('0.001'), 'SOL': Decimal('0.05')}
 PAIR_PRECISION = {'XBT': Decimal('0.00000001'), 'ETH': Decimal('0.000001'), 'SOL': Decimal('0.01')}
-MIN_FIAT_NGN = Decimal('50.00')
+
+# Anti-Churn Institutional Guardrails
+MIN_FIAT_NGN = Decimal('3500.00')          # Prevents micro-trades that bleed Luno spread & commission
+DRIFT_BAND_PCT = Decimal('0.10')          # Requires >= 10% weight drift before rebalancing
+BUY_COOLDOWN_HOURS = 24                   # Minimum 24h cooldown between buys on the same pair
+MAX_BUY_ANN_VOL = 0.75                    # Block new buys if GARCH annualized vol > 75% (sells still harvest to NGN)
 EST_FEE_BUFFER = Decimal('0.0025')
-MAX_SPREAD = Decimal('0.12')
+MAX_SPREAD = Decimal('0.04')              # Tightened max spread from 12% to 4% to avoid illiquid books
 CROSS_PAIR_SPECS = {
     'ETHXBT': {'min_base': Decimal('0.01'), 'vol_tick': Decimal('0.01'), 'price_tick': Decimal('0.000001')}
 }
@@ -114,12 +120,41 @@ def _record_audit(venue: str, asset: str, side: str, vol: str, price: float, val
     except Exception:
         pass
     try:
-        row = pd.DataFrame([{"timestamp": datetime.utcnow().isoformat(), "asset": asset, "side": side,
-                             "volume": vol, "execution_price": round(price, 2) if price >= 10 else round(price, 6),
-                             "total_value_ngn": round(val, 2), "status": status}])
+        row = pd.DataFrame([{
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "asset": asset,
+            "side": side,
+            "volume": vol,
+            "execution_price": round(price, 2) if price >= 10 else round(price, 6),
+            "total_value_ngn": round(val, 2),
+            "status": status
+        }])
         row.to_csv("trade_log.csv", mode="a", header=not os.path.exists("trade_log.csv"), index=False)
     except Exception:
         pass
+
+
+def _is_in_buy_cooldown(pair: str, cooldown_hours: int = BUY_COOLDOWN_HOURS) -> tuple[bool, str]:
+    """Prevents repeated buying of the same asset within cooldown_hours."""
+    if not os.path.exists("trade_log.csv"):
+        return False, ""
+    try:
+        df = pd.read_csv("trade_log.csv")
+        if df.empty or "asset" not in df.columns or "side" not in df.columns:
+            return False, ""
+        recent_buys = df[(df["asset"] == pair) & (df["side"] == "BUY") & (df["status"].astype(str).str.startswith("PLACED"))]
+        if recent_buys.empty:
+            return False, ""
+        last_ts = pd.to_datetime(recent_buys["timestamp"].iloc[-1], utc=True, errors="coerce")
+        if pd.isna(last_ts):
+            return False, ""
+        elapsed = datetime.now(timezone.utc) - last_ts.to_pydatetime()
+        if elapsed < timedelta(hours=cooldown_hours):
+            rem_hrs = round((timedelta(hours=cooldown_hours) - elapsed).total_seconds() / 3600.0, 1)
+            return True, f"COOLDOWN_HOLD: {pair} bought {elapsed.total_seconds()/3600.0:.1f}h ago ({rem_hrs}h remaining)."
+    except Exception:
+        pass
+    return False, ""
 
 
 class ICIERebalancer:
@@ -141,10 +176,11 @@ class ICIERebalancer:
 
     @staticmethod
     def _maker_price(ticker: dict, fallback: Decimal, side: str) -> Decimal:
+        """Places passive Maker-side limit prices inside the top of book to avoid taker fees."""
         bid, ask = ticker.get('bid', Decimal('0')), ticker.get('ask', Decimal('0'))
         if bid > 0 and ask > bid:
             spread = ask - bid
-            return bid + (spread * (Decimal('0.65') if side == "SELL" else Decimal('0.35')))
+            return (ask - (spread * Decimal('0.05'))) if side == "SELL" else (bid + (spread * Decimal('0.05')))
         return fallback
 
     def evaluate_drift(self, portfolio_state: dict):
@@ -160,7 +196,7 @@ class ICIERebalancer:
             drift = actual_w - target_w
             price = portfolio_state.get('spot_prices', {}).get(coin, Decimal('1'))
             min_ngn = max(MIN_FIAT_NGN, MIN_BASE_VOLUMES[coin] * price)
-            threshold = max(Decimal('0.03'), min_ngn / total)
+            threshold = max(DRIFT_BAND_PCT, min_ngn / total)
             breached = (abs(drift) >= threshold) or (actual_w > MAX_WEIGHTS[coin])
             if breached:
                 drift_detected = True
@@ -198,14 +234,13 @@ class ICIERebalancer:
             return False, {}
 
         qty = min((route_ngn / eth_spot_ngn).quantize(spec['vol_tick'], rounding=ROUND_DOWN), free_eth)
-
         if qty < spec['min_base'] and free_eth >= spec['min_base']:
             min_lot_ngn = spec['min_base'] * eth_spot_ngn
             projected_xbt_weight = (xbt_val + min_lot_ngn) / total_port
             if projected_xbt_weight <= MAX_WEIGHTS['XBT']:
                 qty = spec['min_base']
 
-        if qty < spec['min_base']:
+        if qty < spec['min_base'] or (qty * eth_spot_ngn) < MIN_FIAT_NGN:
             return False, {}
 
         sell_px = self._maker_price(ethxbt, ethxbt['ask'], "SELL").quantize(spec['price_tick'], rounding=ROUND_DOWN)
@@ -225,39 +260,44 @@ class ICIERebalancer:
         if reserved_total > Decimal('0'):
             return False, "Active open order detected in reserved wallet. Waiting for existing maker order to fill."
 
-        proj_ngn = state.get('ngn_reserve', Decimal('0'))
         tickers = state.get('market_tickers', {})
+        valid_sell_found = False
+        proj_ngn = state.get('ngn_reserve', Decimal('0'))
+
         for s in sells:
             t = tickers.get(s['coin'], {})
             if t.get('spread_pct', Decimal('0')) > MAX_SPREAD:
                 if s['coin'] == 'ETH':
                     can_cross, route = self._resolve_ethxbt_route(state, sells, buys)
                     if can_cross:
-                        return True, (
-                            f"ETHNGN spread wide ({t['spread_pct']*100:.2f}%), "
-                            f"routing {route['qty']} ETH -> XBT via ETHXBT (spread {route['spread_pct']*100:.2f}%)."
-                        )
-                return False, f"Spread too wide on {s['coin']}NGN ({t['spread_pct']*100:.2f}% > 12.0%)."
+                        return True, f"Routing {route['qty']} ETH -> XBT via ETHXBT."
+                continue
             sell_px = self._maker_price(t, state['spot_prices'][s['coin']], "SELL")
             qty = (s['val'] / sell_px).quantize(PAIR_PRECISION[s['coin']], rounding=ROUND_DOWN)
             if qty >= MIN_BASE_VOLUMES[s['coin']] and (qty * sell_px) >= MIN_FIAT_NGN:
                 proj_ngn += (qty * sell_px) * (Decimal('1') - EST_FEE_BUFFER)
+                valid_sell_found = True
+
+        # Allow Phase 1 overweight profit-harvesting into NGN wallet even if no buy executes yet
+        if valid_sell_found:
+            return True, "Pre-flight overweight trim into NGN wallet passed."
 
         total_def = sum(b['val'] for b in buys)
         if proj_ngn < MIN_FIAT_NGN or total_def <= 0:
-            return False, f"Insufficient projected NGN (₦{proj_ngn:,.2f}) or zero underweight deficit."
+            return False, f"Cleared NGN (NGN {proj_ngn:,.2f}) below NGN {MIN_FIAT_NGN:,.2f} anti-fee floor or no qualifying drift."
 
         deployable = min(proj_ngn, total_def)
         for b in buys:
             t = tickers.get(b['coin'], {})
             if t.get('spread_pct', Decimal('0')) > MAX_SPREAD:
-                return False, f"Spread too wide on {b['coin']}NGN ({t['spread_pct']*100:.2f}% > 12.0%)."
+                continue
             buy_px = self._maker_price(t, state['spot_prices'][b['coin']], "BUY")
             alloc = deployable * (b['val'] / total_def) * (Decimal('1') - EST_FEE_BUFFER)
             qty = (alloc / buy_px).quantize(PAIR_PRECISION[b['coin']], rounding=ROUND_DOWN)
             if qty >= MIN_BASE_VOLUMES[b['coin']] and (qty * buy_px) >= MIN_FIAT_NGN:
-                return True, "Pre-flight maker spread and disbalance checks passed."
-        return False, f"Projected NGN (₦{proj_ngn:,.2f}) below Luno minimum lot sizes for underweight buys."
+                return True, "Pre-flight maker spread and anti-churn buy checks passed."
+
+        return False, f"Deployable NGN (NGN {proj_ngn:,.2f}) below NGN {MIN_FIAT_NGN:,.2f} minimum trade floor."
 
     def _wait_for_ngn_settlement(self, baseline_ngn: Decimal, expected_gain: Decimal) -> dict:
         latest = None
@@ -284,52 +324,28 @@ class ICIERebalancer:
         sells, buys = [], []
         for coin, d in analysis.items():
             diff = d['actual_value'] - (total * eff_weights[coin])
-            if diff > 0 and d['breached']:
+            if diff >= MIN_FIAT_NGN and d['breached']:
                 sells.append({'coin': coin, 'val': diff})
-            elif diff < 0:
+            elif diff <= -MIN_FIAT_NGN and d['breached']:
                 buys.append({'coin': coin, 'val': abs(diff)})
 
         ok, msg = self._preflight_gate(state, sells, buys)
         if not ok:
-            logger.warning(f"[DISBALANCE_GATE] {msg}")
+            logger.warning(f"[ANTI_CHURN_GATE] {msg}")
             _record_audit("ICIE", "PORTFOLIO", "HOLD", "0", 0.0, float(total), f"HALTED: {msg}")
-            return {"status": "HALTED_DISBALANCE_GATE", "reason": msg, "hwm_status": hwm_status}
-
-        eth_ticker = state.get('market_tickers', {}).get('ETH', {})
-        if eth_ticker.get('spread_pct', Decimal('0')) > MAX_SPREAD:
-            can_cross, route = self._resolve_ethxbt_route(state, sells, buys)
-            if can_cross:
-                if hwm_status["drawdown_breached"]:
-                    _record_audit("ICIE", "ETHXBT", "HOLD_CASH", "0", 0.0, float(route['route_ngn']), hwm_status["reason"])
-                    return {"status": "HALTED_HWM_DRAWDOWN", "reason": hwm_status["reason"], "hwm_status": hwm_status}
-
-                regime = self.volatility_gate.evaluate_asset_regime('XBT')
-                logger.info(f"[VOLATILITY_GATE] {regime['reason']}")
-                if not regime["safe_to_buy"]:
-                    _record_audit("ICIE", "ETHXBT", "HOLD_CASH", "0", 0.0, float(route['route_ngn']), f"VOL_GATE_HOLD: {regime['reason']}")
-                    return {"status": "HALTED_VOLATILITY_GATE", "reason": regime["reason"]}
-
-                res = self.order_executor.execute_limit_order(
-                    pair=route['pair'],
-                    side="SELL",
-                    target_val=float(route['route_ngn']),
-                    current_price=float(route['sell_px']),
-                    volume=str(route['qty']),
-                    custom_limit_price=float(route['sell_px']),
-                )
-                if res.get("status") == "SUCCESS":
-                    _record_audit("LUNO", route['pair'], "SELL", str(route['qty']), float(route['sell_px']), float(route['route_ngn']), f"PLACED:{res.get('order_id')}")
-                    return {"status": "SUCCESS", "executed_sells": 1, "executed_buys": 1, "route": "ETHXBT"}
-                return {"status": "FAILED_CROSS_ROUTE", "reason": res.get("error") or res.get("reason")}
+            return {"status": "HALTED_ANTI_CHURN_GATE", "reason": msg, "hwm_status": hwm_status}
 
         baseline_ngn, expected_gain = state.get('ngn_reserve', Decimal('0')), Decimal('0')
         executed_sells, executed_buys, trades = 0, 0, 0
 
+        # PHASE 1: Always harvest overweight crypto into cleared NGN wallet
         for s in sells:
-            if trades >= 4:
+            if trades >= 3:
                 break
             coin, pair = s['coin'], f"{s['coin']}NGN"
             ticker = state.get('market_tickers', {}).get(coin, {})
+            if ticker.get('spread_pct', Decimal('0')) > MAX_SPREAD:
+                continue
             sell_px = self._maker_price(ticker, state['spot_prices'][coin], "SELL")
             free_qty = state.get('free_quantities', {}).get(coin, Decimal('0'))
             qty = min((s['val'] / sell_px).quantize(PAIR_PRECISION[coin], rounding=ROUND_DOWN), free_qty)
@@ -345,10 +361,7 @@ class ICIERebalancer:
                 executed_sells += 1
                 trades += 1
                 expected_gain += notional * (Decimal('1') - EST_FEE_BUFFER)
-                _record_audit("LUNO", pair, "SELL", str(qty), float(sell_px), float(notional), f"PLACED:{res.get('order_id')}")
-
-        if executed_sells == 0 and baseline_ngn < MIN_FIAT_NGN:
-            return {"status": "FAILED_PHASE1_LIQUIDATION", "executed_sells": 0, "executed_buys": 0}
+                _record_audit("LUNO", pair, "SELL", str(qty), float(sell_px), float(notional), f"PLACED_MAKER:{res.get('order_id')}")
 
         if hwm_status["drawdown_breached"]:
             logger.warning(f"[PHASE_C_HWM_HOLD] {hwm_status['reason']}")
@@ -361,34 +374,55 @@ class ICIERebalancer:
                 "hwm_status": hwm_status
             }
 
-        refreshed = self._wait_for_ngn_settlement(baseline_ngn, expected_gain)
+        refreshed = self._wait_for_ngn_settlement(baseline_ngn, expected_gain) if executed_sells > 0 else state
         avail_ngn = refreshed.get('ngn_reserve', Decimal('0'))
 
-        min_ngn_floor = (total * Decimal('0.10')) if hwm_status["treasury_reserve_active"] else MIN_FIAT_NGN
+        min_ngn_floor = (total * Decimal('0.10')) if hwm_status["treasury_reserve_active"] else Decimal('0')
         deployable_ngn = max(Decimal('0'), avail_ngn - min_ngn_floor)
 
         total_def = sum(b['val'] for b in buys)
         if deployable_ngn < MIN_FIAT_NGN or total_def <= 0:
-            return {"status": "MAKER_SELL_RESTING_OR_TREASURY_HELD", "executed_sells": executed_sells, "executed_buys": 0}
+            return {"status": "CASH_HARVESTED_OR_BELOW_FLOOR", "executed_sells": executed_sells, "executed_buys": 0}
 
+        # PHASE 2: Deploy cleared wallet NGN ONLY when cooldown, volatility <= 75%, and positive 24h momentum pass
         deployable = min(deployable_ngn, total_def)
         for b in buys:
-            if trades >= 4:
+            if trades >= 3:
                 break
             coin, pair = b['coin'], f"{b['coin']}NGN"
 
+            in_cd, cd_msg = _is_in_buy_cooldown(pair, BUY_COOLDOWN_HOURS)
+            if in_cd:
+                logger.info(f"[COOLDOWN_GATE] {cd_msg}")
+                _record_audit("ICIE", pair, "HOLD_CASH", "0", 0.0, float(deployable), cd_msg)
+                continue
+
             regime = self.volatility_gate.evaluate_asset_regime(coin)
             logger.info(f"[VOLATILITY_GATE] {regime['reason']}")
-            if not regime["safe_to_buy"]:
+            if not regime["safe_to_buy"] or regime.get("regime") == "TELEMETRY_FALLBACK":
                 _record_audit("ICIE", pair, "HOLD_CASH", "0", 0.0, float(deployable), f"VOL_GATE_HOLD: {regime['reason']}")
                 continue
 
+            if float(regime.get("ann_vol", 1.0)) > MAX_BUY_ANN_VOL or float(regime.get("ret_24h", -1.0)) < 0.0:
+                shield_msg = (
+                    f"CASH_SHIELD_HOLD: {pair} AnnVol={float(regime.get('ann_vol',0))*100:.1f}% "
+                    f"(max {MAX_BUY_ANN_VOL*100:.0f}%) or 24h Ret={float(regime.get('ret_24h',0))*100:+.2f}% < 0%. Holding NGN cash."
+                )
+                logger.info(f"[BEAR_CASH_SHIELD] {shield_msg}")
+                _record_audit("ICIE", pair, "HOLD_CASH", "0", 0.0, float(deployable), shield_msg)
+                continue
+
             ticker = refreshed.get('market_tickers', {}).get(coin, {})
+            if ticker.get('spread_pct', Decimal('0')) > MAX_SPREAD:
+                continue
+
+            vol_scalar = Decimal(str(regime.get("vol_scalar", 0.5)))
             buy_px = self._maker_price(ticker, refreshed['spot_prices'][coin], "BUY")
-            alloc = deployable * (b['val'] / total_def)
+            alloc = deployable * (b['val'] / total_def) * vol_scalar
             qty = ((alloc / (Decimal('1') + EST_FEE_BUFFER)) / buy_px).quantize(PAIR_PRECISION[coin], rounding=ROUND_DOWN)
             notional = qty * buy_px
             if qty < MIN_BASE_VOLUMES[coin] or notional < MIN_FIAT_NGN:
+                _record_audit("ICIE", pair, "HOLD_CASH", "0", 0.0, float(notional), f"FLOOR_HOLD: Scaled notional NGN {notional:,.2f} < NGN {MIN_FIAT_NGN:,.2f}.")
                 continue
 
             res = self.order_executor.execute_limit_order(
@@ -398,8 +432,7 @@ class ICIERebalancer:
             if res.get("status") == "SUCCESS":
                 executed_buys += 1
                 trades += 1
-
-                _record_audit("LUNO", pair, "BUY", str(qty), float(buy_px), float(notional), f"PLACED:{res.get('order_id')}")
+                _record_audit("LUNO", pair, "BUY", str(qty), float(buy_px), float(notional), f"PLACED_MAKER:{res.get('order_id')}")
 
         return {"status": "SUCCESS", "executed_sells": executed_sells, "executed_buys": executed_buys, "hwm_status": hwm_status}
 
