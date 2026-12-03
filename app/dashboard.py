@@ -1,4 +1,4 @@
-"""
+﻿"""
 Institutional Crypto Investment Engine (ICIE) - Enterprise Intelligence Dashboard (v2.4)
 Author: Bamidele & Associates
 """
@@ -26,12 +26,12 @@ import plotly.express as px
 
 st.set_page_config(
     page_title="Institutional Crypto Investment Engine (ICIE)",
-    page_icon="⚡",
+    page_icon="âš¡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
-st.title("⚡ Institutional Crypto Investment Engine (ICIE v2.4)")
-st.caption("Phase B GARCH(1,1) & Cornish-Fisher Fat-Tail VaR Gate • Atomic Phase C High-Water Mark Guard • Live Luno Execution & Audit Ledger")
+st.title("âš¡ Institutional Crypto Investment Engine (ICIE v2.4)")
+st.caption("Phase B GARCH(1,1) & Cornish-Fisher Fat-Tail VaR Gate â€¢ Atomic Phase C High-Water Mark Guard â€¢ Live Luno Execution & Audit Ledger")
 st.divider()
 
 from core.config import load_config
@@ -212,16 +212,16 @@ preflight_results = run_preflight_checks(config, luno_key, luno_secret, DATA_DIR
 all_healthy = all(item["Healthy"] for item in preflight_results)
 with st.sidebar.expander(f"{'[OK]' if all_healthy else '[WARN]'} System Pre-Flight Health ({sum(i['Healthy'] for i in preflight_results)}/7)", expanded=not all_healthy):
     for item in preflight_results:
-        st.caption(f"{'✅' if item['Healthy'] else '❌'} **{item['Check']}**: {item['Detail']}")
+        st.caption(f"{'âœ…' if item['Healthy'] else 'âŒ'} **{item['Check']}**: {item['Detail']}")
 
 if st.sidebar.button("Clear Cache & Refresh Feed"):
     st.cache_data.clear()
     st.rerun()
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Total Portfolio Capital", f"₦{total_portfolio_val:,.2f}", delta=f"Peak HWM: ₦{hwm_status['peak_value']:,.2f}")
-m2.metric("Cleared Free NGN", f"₦{ngn_balance:,.2f}", delta=f"Drawdown: {hwm_status['active_drawdown_pct']:.2f}%")
-m3.metric("XBTNGN Spot Price", f"₦{float(prices.get('XBT', 0.0)):,.2f}")
-m4.metric("ETHNGN Spot Price", f"₦{float(prices.get('ETH', 0.0)):,.2f}")
+m1.metric("Total Portfolio Capital", f"â‚¦{total_portfolio_val:,.2f}", delta=f"Peak HWM: â‚¦{hwm_status['peak_value']:,.2f}")
+m2.metric("Cleared Free NGN", f"â‚¦{ngn_balance:,.2f}", delta=f"Drawdown: {hwm_status['active_drawdown_pct']:.2f}%")
+m3.metric("XBTNGN Spot Price", f"â‚¦{float(prices.get('XBT', 0.0)):,.2f}")
+m4.metric("ETHNGN Spot Price", f"â‚¦{float(prices.get('ETH', 0.0)):,.2f}")
 
 
 def build_icie_excel(holdings_df: pd.DataFrame, regime_df: pd.DataFrame, log_df: pd.DataFrame) -> bytes:
@@ -229,9 +229,9 @@ def build_icie_excel(holdings_df: pd.DataFrame, regime_df: pd.DataFrame, log_df:
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         summary_df = pd.DataFrame([
             {"Metric": "Audit Timestamp (UTC)", "Value": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")},
-            {"Metric": "Total Portfolio Capital (NGN)", "Value": f"₦{total_portfolio_val:,.2f}"},
-            {"Metric": "Cleared Free NGN Reserve", "Value": f"₦{ngn_balance:,.2f}"},
-            {"Metric": "Peak High-Water Mark (NGN)", "Value": f"₦{hwm_status['peak_value']:,.2f}"},
+            {"Metric": "Total Portfolio Capital (NGN)", "Value": f"â‚¦{total_portfolio_val:,.2f}"},
+            {"Metric": "Cleared Free NGN Reserve", "Value": f"â‚¦{ngn_balance:,.2f}"},
+            {"Metric": "Peak High-Water Mark (NGN)", "Value": f"â‚¦{hwm_status['peak_value']:,.2f}"},
             {"Metric": "Active Drawdown (%)", "Value": f"{hwm_status['active_drawdown_pct']:.2f}%"},
         ])
         summary_df.to_excel(writer, sheet_name="01_Executive_Summary", index=False)
@@ -261,7 +261,7 @@ if app_mode == "Portfolio & Rebalancing Execution":
     if hwm_status["breached"]:
         st.error(f"[ALERT] PHASE C DRAWDOWN HALT: Active drawdown ({hwm_status['active_drawdown_pct']:.2f}%) breached 10% ceiling.")
     else:
-        st.success(f"[PASS] Phase C High-Water Mark Guard Active (Drawdown: {hwm_status['active_drawdown_pct']:.2f}% / 10.00% ceiling)")
+        st.success(f"[PASS] Phase C High-Water Mark Guard Active (Drawdown: {hwm_status['active_drawdown_pct']:.2f}% / 5.00% ceiling)")
     st.dataframe(holdings_df, width="stretch")
     st.plotly_chart(px.bar(holdings_df, x="Asset", y=["Actual_Weight_Pct", "Target_Weight_Pct"], barmode="group", title="Actual vs. Target Portfolio Allocation (%)"), width="stretch")
     st.markdown("### Manual Institutional Order Ticket")
@@ -282,7 +282,7 @@ elif app_mode == "Phase B GARCH(1,1) & Fat-Tail VaR Gate":
     st.subheader("Live Phase B GARCH(1,1) MLE & Cornish-Fisher Fat-Tail 95% VaR Gate")
     for coin in ["XBT", "ETH", "SOL"]:
         r = regimes.get(coin, {})
-        (st.success if r.get("safe_to_buy", True) else st.error)(f"**{r.get('pair', coin)} — {r.get('regime')}**: {r.get('reason')}")
+        (st.success if r.get("safe_to_buy", True) else st.error)(f"**{r.get('pair', coin)} â€” {r.get('regime')}**: {r.get('reason')}")
     st.dataframe(regime_df, width="stretch")
     st.download_button("Download Full ICIE Excel Risk & Audit Workbook (.xlsx)", build_icie_excel(holdings_df, regime_df, trade_log_df), "Luno_ICIE_Institutional_Audit.xlsx")
 elif app_mode == "GARCH Volatility & VaR Suite":
