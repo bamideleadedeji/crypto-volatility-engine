@@ -1,4 +1,4 @@
-"""
+﻿"""
 Institutional Crypto Investment Engine (ICIE) - Phase B GJR-GARCH(1,1) & Fat-Tail VaR Regime Gate
 Fetches hourly OHLC candles from Luno /api/exchange/1/candles (with global USD liquidity fallback),
 applies MAD bid-ask bounce filtering, fits Student's-t GJR-GARCH(1,1) conditional volatility,
@@ -161,7 +161,6 @@ class VolatilityRegimeGate:
                     next_var = float(fcast.variance.values[-1, 0])
                     if math.isfinite(next_var) and next_var > 0:
                         est_vol = max(math.sqrt(next_var) / 100.0, 1e-5)
-                        # Guard against explosive MLE boundary estimates on thin books
                         if est_vol <= baseline_std * 2.5:
                             cond_hourly_vol = est_vol
                             model_used = label
@@ -173,7 +172,6 @@ class VolatilityRegimeGate:
                 cond_hourly_vol = baseline_std
         ann_vol = cond_hourly_vol * math.sqrt(8760)
 
-        # 24-Hour Cornish-Fisher Fat-Tail 95% VaR (evaluated on raw empirical skew/kurtosis)
         z_95 = float(norm.ppf(0.05))
         s = float(np.clip(skew(raw_rets), -3.0, 3.0))
         k = float(np.clip(kurtosis(raw_rets), 0.0, 15.0))
@@ -230,57 +228,61 @@ class VolatilityRegimeGate:
                     "safe_to_buy": False,
                     "regime": "FAT_TAIL_VAR_HALT",
                     "ann_vol": round(ann_vol, 4),
-"shock_ratio": round(shock_ratio, 2),
-"ret_24h": round(ret_24h, 4),
-"cf_var_24h": round(cf_var_24h, 4),
-"vol_scalar": 0.0,
-"reason": f"{pair} 24h Cornish-Fisher 95% VaR ({cf_var_24h100:.2f}%) breached {self.max_24h_cf_var_pct100:.1f}% tail-risk limit.",
-}
-if shock_ratio > self.max_shock_ratio and ret_24h < -0.03:
-return {
-"pair": pair,
-"safe_to_buy": False,
-"regime": "VOLATILITY_SHOCK_DOWNTREND",
-"ann_vol": round(ann_vol, 4),
-"shock_ratio": round(shock_ratio, 2),
-"ret_24h": round(ret_24h, 4),
-"cf_var_24h": round(cf_var_24h, 4),
-"vol_scalar": 0.0,
-"reason": f"{pair} 12h volatility shock ({shock_ratio:.2f}x) during downward slide ({ret_24h*100:.2f}%).",
-}
-if ret_24h < self.max_24h_drop_pct and price_now < sma_12:
-return {
-"pair": pair,
-"safe_to_buy": False,
-"regime": "FALLING_KNIFE_GUARD",
-"ann_vol": round(ann_vol, 4),
-"shock_ratio": round(shock_ratio, 2),
-"ret_24h": round(ret_24h, 4),
-"cf_var_24h": round(cf_var_24h, 4),
-"vol_scalar": 0.0,
-"reason": f"{pair} dropped {ret_24h*100:.2f}% in 24h and remains below 12h SMA (NGN {sma_12:,.0f}).",
-}
-return {
-"pair": pair,
-"safe_to_buy": True,
-"regime": "STABLE_OR_RECOVERY",
-"ann_vol": round(ann_vol, 4),
-"shock_ratio": round(shock_ratio, 2),
-"ret_24h": round(ret_24h, 4),
-"cf_var_24h": round(cf_var_24h, 4),
-"vol_scalar": vol_scalar,
-"reason": f"{pair} {model_used} healthy (Vol: {ann_vol100:.1f}%, 24h VaR: {cf_var_24h100:.2f}%, Scalar: {vol_scalar:.2f}x).",
-}
-except Exception as e:
-logger.warning(f"Volatility gate telemetry warning on {pair}: {e}. Defaulting to cautious allow.")
-return {
-"pair": pair,
-"safe_to_buy": True,
-"regime": "TELEMETRY_FALLBACK",
-"ann_vol": 0.0,
-"shock_ratio": 1.0,
-"ret_24h": 0.0,
-"cf_var_24h": 0.0,
-"vol_scalar": 0.5,
-"reason": f"Candle fetch fallback: {str(e)}",
-} 
+                    "shock_ratio": round(shock_ratio, 2),
+                    "ret_24h": round(ret_24h, 4),
+                    "cf_var_24h": round(cf_var_24h, 4),
+                    "vol_scalar": 0.0,
+                    "reason": f"{pair} 24h Cornish-Fisher 95% VaR ({cf_var_24h*100:.2f}%) breached {self.max_24h_cf_var_pct*100:.1f}% tail-risk limit.",
+                }
+
+            if shock_ratio > self.max_shock_ratio and ret_24h < -0.03:
+                return {
+                    "pair": pair,
+                    "safe_to_buy": False,
+                    "regime": "VOLATILITY_SHOCK_DOWNTREND",
+                    "ann_vol": round(ann_vol, 4),
+                    "shock_ratio": round(shock_ratio, 2),
+                    "ret_24h": round(ret_24h, 4),
+                    "cf_var_24h": round(cf_var_24h, 4),
+                    "vol_scalar": 0.0,
+                    "reason": f"{pair} 12h volatility shock ({shock_ratio:.2f}x) during downward slide ({ret_24h*100:.2f}%).",
+                }
+
+            if ret_24h < self.max_24h_drop_pct and price_now < sma_12:
+                return {
+                    "pair": pair,
+                    "safe_to_buy": False,
+                    "regime": "FALLING_KNIFE_GUARD",
+                    "ann_vol": round(ann_vol, 4),
+                    "shock_ratio": round(shock_ratio, 2),
+                    "ret_24h": round(ret_24h, 4),
+                    "cf_var_24h": round(cf_var_24h, 4),
+                    "vol_scalar": 0.0,
+                    "reason": f"{pair} dropped {ret_24h*100:.2f}% in 24h and remains below 12h SMA (NGN {sma_12:,.0f}).",
+                }
+
+            return {
+                "pair": pair,
+                "safe_to_buy": True,
+                "regime": "STABLE_OR_RECOVERY",
+                "ann_vol": round(ann_vol, 4),
+                "shock_ratio": round(shock_ratio, 2),
+                "ret_24h": round(ret_24h, 4),
+                "cf_var_24h": round(cf_var_24h, 4),
+                "vol_scalar": vol_scalar,
+                "reason": f"{pair} {model_used} healthy (Vol: {ann_vol*100:.1f}%, 24h VaR: {cf_var_24h*100:.2f}%, Scalar: {vol_scalar:.2f}x).",
+            }
+
+        except Exception as e:
+            logger.warning(f"Volatility gate telemetry warning on {pair}: {e}. Defaulting to cautious allow.")
+            return {
+                "pair": pair,
+                "safe_to_buy": True,
+                "regime": "TELEMETRY_FALLBACK",
+                "ann_vol": 0.0,
+                "shock_ratio": 1.0,
+                "ret_24h": 0.0,
+                "cf_var_24h": 0.0,
+                "vol_scalar": 0.5,
+                "reason": f"Candle fetch fallback: {str(e)}",
+            }
