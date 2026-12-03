@@ -1,7 +1,7 @@
-"""
+﻿"""
 Institutional Crypto Investment Engine (ICIE) - Anti-Churn Cashless Rebalancer (v3.0)
 Target Allocation: BTC 50%, ETH 30%, SOL 20% | Strict Maker Execution, 10% Drift Band,
-₦3,500 Anti-Fee Floor, 24h Buy Cooldown, Bear-Market NGN Cash Shield & Phase C HWM Guard
+â‚¦3,500 Anti-Fee Floor, 24h Buy Cooldown, Bear-Market NGN Cash Shield & Phase C HWM Guard
 """
 
 import os
@@ -15,7 +15,7 @@ from decimal import Decimal, ROUND_DOWN
 from risk.volatility_gate import VolatilityRegimeGate
 
 
-def evaluate_high_water_mark(current_portfolio_val: float, max_drawdown_pct: float = 0.10) -> dict:
+def evaluate_high_water_mark(current_portfolio_val: float, max_drawdown_pct: float = 0.05) -> dict:
     db_name = "luno_institutional_engine.db"
     state_file = "hwm_state.json"
     initial_invested = 95000.00
