@@ -1,8 +1,8 @@
 """
-Institutional Crypto Investment Engine (ICIE) - Phase B GARCH(1,1) & Fat-Tail VaR Regime Gate
-Fetches real hourly OHLC candles from Luno /api/exchange/1/candles to compute GARCH(1,1) MLE
-conditional volatility, Cornish-Fisher fat-tail 95% VaR, EWMA shock ratios, and dynamic
-volatility-targeted allocation scalars. Protects real Naira capital during crash regimes.
+Institutional Crypto Investment Engine (ICIE) - Phase B GJR-GARCH(1,1) & Fat-Tail VaR Regime Gate
+Fetches hourly OHLC candles from Luno /api/exchange/1/candles (with global USD liquidity fallback),
+applies MAD bid-ask bounce filtering, fits Student's-t GJR-GARCH(1,1) conditional volatility,
+and computes Cornish-Fisher fat-tail 95% VaR & volatility-targeted allocation scalars.
 """
 
 import os
@@ -36,10 +36,21 @@ def _resolve_luno_auth() -> tuple[str, str] | None:
     return (key_id, key_secret) if (key_id and key_secret) else None
 
 
+def _clean_microstructure_returns(rets: np.ndarray, mad_mult: float = 4.5) -> np.ndarray:
+    """Winsorizes isolated thin-book bid-ask bounce spikes using Median Absolute Deviation (MAD)."""
+    if len(rets) < 10:
+        return rets
+    med = float(np.median(rets))
+    mad = float(np.median(np.abs(rets - med)))
+    robust_sigma = max(1.4826 * mad, 1e-4)
+    cap = mad_mult * robust_sigma
+    return np.clip(rets, med - cap, med + cap)
+
+
 class VolatilityRegimeGate:
     """
-    Evaluates real-time GARCH(1,1) volatility & Cornish-Fisher tail risk on Luno NGN pairs
-    before permitting Phase 2 capital deployment into underweight assets.
+    Evaluates real-time Student's-t GJR-GARCH(1,1) volatility & Cornish-Fisher tail risk
+    on Luno NGN pairs before permitting Phase 2 capital deployment into underweight assets.
     """
 
     def __init__(
@@ -60,7 +71,7 @@ class VolatilityRegimeGate:
         self.max_24h_cf_var_pct = max_24h_cf_var_pct
         self.headers = {
             "Accept": "application/json",
-            "User-Agent": "ICIE-Portfolio-Engine/2.2",
+            "User-Agent": "ICIE-Portfolio-Engine/2.3",
         }
         if api_key_id and api_key_secret:
             self.auth = (api_key_id.strip(), api_key_secret.strip())
@@ -105,7 +116,6 @@ class VolatilityRegimeGate:
                 last_err = exc
                 time.sleep(2 ** attempt)
 
-        # Public hourly fallback (log returns are scale-invariant for GARCH/VaR estimation)
         yf_map = {"XBTNGN": "BTC-USD", "ETHNGN": "ETH-USD", "SOLNGN": "SOL-USD"}
         yf_ticker = yf_map.get(pair.upper())
         if yf_ticker:
@@ -121,14 +131,16 @@ class VolatilityRegimeGate:
                 logger.warning(f"Public fallback failed for {pair}: {yf_exc}")
 
         raise RuntimeError(f"Candle fetch failed after retries for {pair}: {last_err}")
+
     @staticmethod
     def _fit_garch_and_tail_risk(closes: list[float]) -> tuple[float, float, float, str]:
         arr = np.asarray(closes, dtype=float)
-        rets = np.log(arr[1:] / arr[:-1])
-        rets = rets[np.isfinite(rets)]
-        if len(rets) < 20:
+        raw_rets = np.log(arr[1:] / arr[:-1])
+        raw_rets = raw_rets[np.isfinite(raw_rets)]
+        if len(raw_rets) < 20:
             return 0.0, 1.0, 0.0, "INSUFFICIENT"
 
+        rets = _clean_microstructure_returns(raw_rets, mad_mult=4.5)
         baseline_std = float(np.std(rets, ddof=1))
         recent_std = float(np.std(rets[-12:], ddof=1)) if len(rets) >= 12 else baseline_std
         shock_ratio = (recent_std / baseline_std) if baseline_std > 1e-9 else 1.0
@@ -137,27 +149,34 @@ class VolatilityRegimeGate:
         model_used = "EWMA"
         if HAS_ARCH and len(rets) >= 48:
             fitted = False
-            for o_order, label in ((1, "GJR-GARCH(1,1)"), (0, "GARCH(1,1)")):
+            for o_order, dist_name, label in (
+                (1, "t", "GJR-GARCH(1,1)-t"),
+                (1, "normal", "GJR-GARCH(1,1)"),
+                (0, "normal", "GARCH(1,1)"),
+            ):
                 try:
-                    am = arch_model(rets * 100.0, vol="Garch", p=1, o=o_order, q=1, dist="normal", rescale=False)
+                    am = arch_model(rets * 100.0, vol="Garch", p=1, o=o_order, q=1, dist=dist_name, rescale=False)
                     res = am.fit(disp="off", show_warning=False)
                     fcast = res.forecast(horizon=1, reindex=False)
                     next_var = float(fcast.variance.values[-1, 0])
                     if math.isfinite(next_var) and next_var > 0:
-                        cond_hourly_vol = max(math.sqrt(next_var) / 100.0, 1e-5)
-                        model_used = label
-                        fitted = True
-                        break
+                        est_vol = max(math.sqrt(next_var) / 100.0, 1e-5)
+                        # Guard against explosive MLE boundary estimates on thin books
+                        if est_vol <= baseline_std * 2.5:
+                            cond_hourly_vol = est_vol
+                            model_used = label
+                            fitted = True
+                            break
                 except Exception:
                     continue
             if not fitted:
                 cond_hourly_vol = baseline_std
         ann_vol = cond_hourly_vol * math.sqrt(8760)
 
-        # 24-Hour Cornish-Fisher Fat-Tail 95% VaR
+        # 24-Hour Cornish-Fisher Fat-Tail 95% VaR (evaluated on raw empirical skew/kurtosis)
         z_95 = float(norm.ppf(0.05))
-        s = float(skew(rets))
-        k = float(kurtosis(rets))
+        s = float(np.clip(skew(raw_rets), -3.0, 3.0))
+        k = float(np.clip(kurtosis(raw_rets), 0.0, 15.0))
         z_cf = (
             z_95
             + (1.0 / 6.0) * (z_95**2 - 1.0) * s
@@ -211,62 +230,57 @@ class VolatilityRegimeGate:
                     "safe_to_buy": False,
                     "regime": "FAT_TAIL_VAR_HALT",
                     "ann_vol": round(ann_vol, 4),
-                    "shock_ratio": round(shock_ratio, 2),
-                    "ret_24h": round(ret_24h, 4),
-                    "cf_var_24h": round(cf_var_24h, 4),
-                    "vol_scalar": 0.0,
-                    "reason": f"{pair} 24h Cornish-Fisher 95% VaR ({cf_var_24h*100:.2f}%) breached {self.max_24h_cf_var_pct*100:.1f}% tail-risk limit.",
-                }
-
-            if shock_ratio > self.max_shock_ratio and ret_24h < -0.03:
-                return {
-                    "pair": pair,
-                    "safe_to_buy": False,
-                    "regime": "VOLATILITY_SHOCK_DOWNTREND",
-                    "ann_vol": round(ann_vol, 4),
-                    "shock_ratio": round(shock_ratio, 2),
-                    "ret_24h": round(ret_24h, 4),
-                    "cf_var_24h": round(cf_var_24h, 4),
-                    "vol_scalar": 0.0,
-                    "reason": f"{pair} 12h volatility shock ({shock_ratio:.2f}x) during downward slide ({ret_24h*100:.2f}%).",
-                }
-
-            if ret_24h < self.max_24h_drop_pct and price_now < sma_12:
-                return {
-                    "pair": pair,
-                    "safe_to_buy": False,
-                    "regime": "FALLING_KNIFE_GUARD",
-                    "ann_vol": round(ann_vol, 4),
-                    "shock_ratio": round(shock_ratio, 2),
-                    "ret_24h": round(ret_24h, 4),
-                    "cf_var_24h": round(cf_var_24h, 4),
-                    "vol_scalar": 0.0,
-                    "reason": f"{pair} dropped {ret_24h*100:.2f}% in 24h and remains below 12h SMA (₦{sma_12:,.0f}).",
-                }
-
-            return {
-                "pair": pair,
-                "safe_to_buy": True,
-                "regime": "STABLE_OR_RECOVERY",
-                "ann_vol": round(ann_vol, 4),
-                "shock_ratio": round(shock_ratio, 2),
-                "ret_24h": round(ret_24h, 4),
-                "cf_var_24h": round(cf_var_24h, 4),
-                "vol_scalar": vol_scalar,
-                "reason": f"{pair} {model_used} healthy (Vol: {ann_vol*100:.1f}%, 24h VaR: {cf_var_24h*100:.2f}%, Scalar: {vol_scalar:.2f}x).",
-            }
-
-        except Exception as e:
-            logger.warning(f"Volatility gate telemetry warning on {pair}: {e}. Defaulting to cautious allow.")
-            return {
-                "pair": pair,
-                "safe_to_buy": True,
-                "regime": "TELEMETRY_FALLBACK",
-                "ann_vol": 0.0,
-                "shock_ratio": 1.0,
-                "ret_24h": 0.0,
-                "cf_var_24h": 0.0,
-                "vol_scalar": 0.5,
-                "reason": f"Candle fetch fallback: {str(e)}",
-            }
-
+"shock_ratio": round(shock_ratio, 2),
+"ret_24h": round(ret_24h, 4),
+"cf_var_24h": round(cf_var_24h, 4),
+"vol_scalar": 0.0,
+"reason": f"{pair} 24h Cornish-Fisher 95% VaR ({cf_var_24h100:.2f}%) breached {self.max_24h_cf_var_pct100:.1f}% tail-risk limit.",
+}
+if shock_ratio > self.max_shock_ratio and ret_24h < -0.03:
+return {
+"pair": pair,
+"safe_to_buy": False,
+"regime": "VOLATILITY_SHOCK_DOWNTREND",
+"ann_vol": round(ann_vol, 4),
+"shock_ratio": round(shock_ratio, 2),
+"ret_24h": round(ret_24h, 4),
+"cf_var_24h": round(cf_var_24h, 4),
+"vol_scalar": 0.0,
+"reason": f"{pair} 12h volatility shock ({shock_ratio:.2f}x) during downward slide ({ret_24h*100:.2f}%).",
+}
+if ret_24h < self.max_24h_drop_pct and price_now < sma_12:
+return {
+"pair": pair,
+"safe_to_buy": False,
+"regime": "FALLING_KNIFE_GUARD",
+"ann_vol": round(ann_vol, 4),
+"shock_ratio": round(shock_ratio, 2),
+"ret_24h": round(ret_24h, 4),
+"cf_var_24h": round(cf_var_24h, 4),
+"vol_scalar": 0.0,
+"reason": f"{pair} dropped {ret_24h*100:.2f}% in 24h and remains below 12h SMA (NGN {sma_12:,.0f}).",
+}
+return {
+"pair": pair,
+"safe_to_buy": True,
+"regime": "STABLE_OR_RECOVERY",
+"ann_vol": round(ann_vol, 4),
+"shock_ratio": round(shock_ratio, 2),
+"ret_24h": round(ret_24h, 4),
+"cf_var_24h": round(cf_var_24h, 4),
+"vol_scalar": vol_scalar,
+"reason": f"{pair} {model_used} healthy (Vol: {ann_vol100:.1f}%, 24h VaR: {cf_var_24h100:.2f}%, Scalar: {vol_scalar:.2f}x).",
+}
+except Exception as e:
+logger.warning(f"Volatility gate telemetry warning on {pair}: {e}. Defaulting to cautious allow.")
+return {
+"pair": pair,
+"safe_to_buy": True,
+"regime": "TELEMETRY_FALLBACK",
+"ann_vol": 0.0,
+"shock_ratio": 1.0,
+"ret_24h": 0.0,
+"cf_var_24h": 0.0,
+"vol_scalar": 0.5,
+"reason": f"Candle fetch fallback: {str(e)}",
+} 
