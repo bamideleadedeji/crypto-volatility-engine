@@ -30,3 +30,4 @@ timestamp,asset,side,volume,execution_price,total_value_ngn,status
 2026-11-30T22:18:25.496901,ETHNGN,HOLD_CASH,0,0.0,16560.34,"VOL_GATE_HOLD: ETHNGN GARCH(1,1) volatility (644.9%) exceeds 135% ceiling."
 2026-12-02T06:46:28.260572,ETHNGN,HOLD_CASH,0,0.0,16560.34,"VOL_GATE_HOLD: ETHNGN GARCH(1,1) volatility (459.5%) exceeds 135% ceiling."
 2026-12-03T11:11:51.260157+00:00,XBTNGN,HOLD_CASH,0,0.0,12301.5,"VOL_GATE_HOLD: XBTNGN GJR-GARCH(1,1) volatility (146.2%) exceeds 135% ceiling."
+2026-12-04T07:42:53.176177+00:00,XBTNGN,HOLD_CASH,0,0.0,12441.53,"VOL_GATE_HOLD: XBTNGN dropped -8.21% in 24h and remains below 12h SMA (NGN 75,806,320)."
