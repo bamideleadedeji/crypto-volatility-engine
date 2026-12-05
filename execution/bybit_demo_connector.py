@@ -1,15 +1,10 @@
 ﻿import os
-import hmac
-import time
 import json
-import hashlib
 import urllib.request
-import urllib.parse
-from decimal import Decimal, ROUND_DOWN
-import numpy as np
+from decimal import Decimal
 import pandas as pd
+from pybit.unified_trading import HTTP
 
-BYBIT_DEMO_BASE = "https://" + "api-demo.bybit" + ".com"
 BYBIT_MAINNET_PUBLIC = "https://" + "api.bybit" + ".com"
 
 SPOT_SPECS = {
@@ -19,43 +14,17 @@ SPOT_SPECS = {
 }
 
 class BybitDemoConnector:
-    """Bybit V5 Demo Trading Spot API connector (https://bybit.com)."""
+    """Bybit V5 Demo Trading Spot API connector powered by official pybit SDK (demo=True)."""
 
-    def __init__(self, api_key: str, api_secret: str, recv_window: str = "10000"):
-        self.api_key = api_key.strip()
-        self.api_secret = api_secret.strip()
-        self.recv_window = recv_window
+    def __init__(self, api_key: str, api_secret: str):
+        self.api_key = api_key.strip().strip('"').strip("'")
+        self.api_secret = api_secret.strip().strip('"').strip("'")
+        self.session = HTTP(demo=True, api_key=self.api_key, api_secret=self.api_secret, recv_window=10000)
 
-    def _signed_request(self, method: str, endpoint: str, params: dict = None) -> dict:
-        ts = str(int(time.time() * 1000))
-        params = params or {}
-        if method == "GET":
-            query = urllib.parse.urlencode(sorted(params.items()))
-            payload = f"{ts}{self.api_key}{self.recv_window}{query}"
-            url = f"{BYBIT_DEMO_BASE}{endpoint}" + (f"?{query}" if query else "")
-            body = None
-        else:
-            query = json.dumps(params, separators=(",", ":"))
-            payload = f"{ts}{self.api_key}{self.recv_window}{query}"
-            url = f"{BYBIT_DEMO_BASE}{endpoint}"
-            body = query.encode("utf-8")
-
-        sig = hmac.new(self.api_secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-        headers = {
-            "X-BAPI-API-KEY": self.api_key,
-            "X-BAPI-SIGN": sig,
-            "X-BAPI-TIMESTAMP": ts,
-            "X-BAPI-RECV-WINDOW": self.recv_window,
-            "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ICIE-Quant/3.1",
-        }
-        req = urllib.request.Request(url, data=body, headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-    def get_public_klines(self, symbol: str, interval: str = "60", limit: int = 300) -> pd.DataFrame:
+    def get_public_klines(self, symbol: str, interval: str = "60", limit: int = 360) -> pd.DataFrame:
         url = f"{BYBIT_MAINNET_PUBLIC}/v5/market/kline?category=spot&symbol={symbol}&interval={interval}&limit={limit}"
-        with urllib.request.urlopen(url, timeout=15) as resp:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ICIE-Quant/3.1"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         rows = data.get("result", {}).get("list", [])
         if not rows:
@@ -68,7 +37,8 @@ class BybitDemoConnector:
 
     def get_spot_ticker(self, symbol: str) -> dict:
         url = f"{BYBIT_MAINNET_PUBLIC}/v5/market/tickers?category=spot&symbol={symbol}"
-        with urllib.request.urlopen(url, timeout=15) as resp:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ICIE-Quant/3.1"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         item = (data.get("result", {}).get("list") or [{}])[0]
         bid = Decimal(str(item.get("bid1Price", "0") or "0"))
@@ -78,7 +48,7 @@ class BybitDemoConnector:
         return {"symbol": symbol, "bid": bid, "ask": ask, "last": last, "spread_pct": spread_pct}
 
     def get_demo_balances(self) -> dict[str, Decimal]:
-        res = self._signed_request("GET", "/v5/account/wallet-balance", {"accountType": "UNIFIED"})
+        res = self.session.get_wallet_balance(accountType="UNIFIED")
         if res.get("retCode") != 0:
             raise RuntimeError(f"Bybit Demo wallet error: {res.get('retMsg')}")
         coins = (res.get("result", {}).get("list") or [{}])[0].get("coin", [])
@@ -90,15 +60,12 @@ class BybitDemoConnector:
         return out
 
     def place_spot_limit_order(self, symbol: str, side: str, qty: Decimal, price: Decimal) -> dict:
-        params = {
-            "category": "spot",
-            "symbol": symbol,
-            "side": "Buy" if side.upper() == "BUY" else "Sell",
-            "orderType": "Limit",
-            "qty": str(qty),
-            "price": str(price),
-            "timeInForce": "GTC",
-        }
-        return self._signed_request("POST", "/v5/order/create", params)
-
-
+        return self.session.place_order(
+            category="spot",
+            symbol=symbol,
+            side="Buy" if side.upper() == "BUY" else "Sell",
+            orderType="Limit",
+            qty=str(qty),
+            price=str(price),
+            timeInForce="GTC",
+        )
