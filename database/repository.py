@@ -1,4 +1,4 @@
-import os
+﻿import os
 import json
 import sqlite3
 from datetime import datetime
@@ -12,11 +12,34 @@ INITIAL_CAPITAL_BASELINE = 95000.00
 ACTIVE_HWM_ANCHOR = 59848.50
 
 
+import threading
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITIALIZED = False
+
 def init_database():
-    """Initializes SQLite with WAL mode and institutional tables."""
+    """Initializes SQLite with WAL mode and institutional tables (thread-safe for Streamlit Cloud)."""
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED:
+        return
+    with _DB_INIT_LOCK:
+        if _DB_INITIALIZED:
+            return
+        try:
+            with sqlite3.connect(DB_NAME, timeout=30, check_same_thread=False) as conn:
+                cursor = conn.cursor()
+                cursor.execute("PRAGMA busy_timeout=30000;")
+                try:
+                    cursor.execute("PRAGMA journal_mode=WAL;")
+                except sqlite3.OperationalError:
+                    pass
+                cursor.execute('''CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT, venue TEXT, asset TEXT, price REAL, amount REAL, units TEXT, status TEXT)''')
+                conn.commit()
+        except sqlite3.OperationalError:
+            pass
+        _DB_INITIALIZED = True
+        return
     with sqlite3.connect(DB_NAME, timeout=30) as conn:
         cursor = conn.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL;")
         
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS audit_logs (
@@ -255,4 +278,5 @@ def fetch_performance_attribution_ledger(limit: int = 20) -> pd.DataFrame:
     """Fetches stored monthly performance attribution reports."""
     with sqlite3.connect(DB_NAME, timeout=30) as conn:
         return pd.read_sql_query(f"SELECT * FROM performance_attribution ORDER BY id DESC LIMIT {limit}", conn)
+
 
