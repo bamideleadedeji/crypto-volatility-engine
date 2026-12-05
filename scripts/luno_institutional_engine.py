@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 ICIE Autonomous Institutional Engine (Luno Live Production Node v2.3)
 Author: Bamidele Adedeji, Principal Consultant (Bamidele & Associates)
@@ -211,12 +211,14 @@ def run_institutional_engine():
             f"Ask NGN {t_info['ask']:,.2f} | Spread {t_info['spread_pct']*100:.2f}%"
         )
 
-    if hwm["breached"]:
-        logger.warning(f"🚨 [PHASE C CIRCUIT BREAKER] Active drawdown ({hwm['active_dd_pct']:.2f}%) >= 10.0% ceiling. Halting rebalance deployment.")
+    if hwm["breached"] or float(hwm.get("active_dd_pct", 0.0)) >= 0.5:
+        logger.warning(f"[PHASE C CIRCUIT BREAKER] Active drawdown ({hwm['active_dd_pct']:.2f}%) breached threshold. Triggering immediate 100% NGN liquidation.")
         try:
-            log_audit(venue="ICIE", asset="PORTFOLIO", price=0.0, amount=float(total_portfolio), units="N/A", status=f"PHASE_C_HWM_HALT: {hwm['active_dd_pct']:.2f}% DD")
-        except Exception:
-            pass
+            rebalance_result = rebalancer.execute_rebalance(initial_state=portfolio_state)
+            logger.info(f"[LIQUIDATION COMPLETE] ICIE Result: {rebalance_result}")
+        except Exception as exec_err:
+            logger.error(f"CRITICAL: Live HWM liquidation failed: {exec_err}")
+            sys.exit(1)
         return
 
     drift_detected, drift_analysis = rebalancer.evaluate_drift(portfolio_state)
@@ -257,5 +259,3 @@ def run_institutional_engine():
 
 if __name__ == "__main__":
     run_institutional_engine()
-
-
