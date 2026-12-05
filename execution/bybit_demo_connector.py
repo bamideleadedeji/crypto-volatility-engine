@@ -9,8 +9,8 @@ from decimal import Decimal, ROUND_DOWN
 import numpy as np
 import pandas as pd
 
-BYBIT_DEMO_BASE = "https://bybit.com"
-BYBIT_MAINNET_PUBLIC = "https://bybit.com"
+BYBIT_DEMO_BASE = "https://" + "api-demo.bybit" + ".com"
+BYBIT_MAINNET_PUBLIC = "https://" + "api.bybit" + ".com"
 
 SPOT_SPECS = {
     "BTC": {"pair": "BTCUSDT", "qty_step": Decimal("0.00001"), "min_qty": Decimal("0.00005"), "px_tick": Decimal("0.01")},
@@ -99,3 +99,4 @@ class BybitDemoConnector:
             "timeInForce": "GTC",
         }
         return self._signed_request("POST", "/v5/order/create", params)
+
