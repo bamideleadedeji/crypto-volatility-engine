@@ -217,7 +217,38 @@ with st.sidebar.expander(f"{'[OK]' if all_healthy else '[WARN]'} System Pre-Flig
 if st.sidebar.button("Clear Cache & Refresh Feed"):
     st.cache_data.clear()
     st.rerun()
+# --- BYBIT DEMO ($10,000.00 USDT) LIVE FORWARD-TEST TELEMETRY PANEL ---
+bybit_state_path = os.path.join(repo_root, "bybit_demo_state.json")
+bybit_log_path = os.path.join(repo_root, "bybit_demo_trade_log.csv")
+bybit_state = {}
+if os.path.exists(bybit_state_path):
+    try:
+        with open(bybit_state_path, "r", encoding="utf-8") as bf:
+            bybit_state = json.load(bf)
+    except Exception:
+        bybit_state = {}
+bybit_log_df = pd.read_csv(bybit_log_path) if os.path.exists(bybit_log_path) else pd.DataFrame()
+
+st.subheader("Bybit Demo Spot Forward-Test ($10,000.00 USDT Baseline | 4H GJR-GARCH Regime Engine)")
+b1, b2, b3, b4 = st.columns(4)
+b_eq = float(bybit_state.get("last_equity", 10000.0))
+b_pk = float(bybit_state.get("peak_equity", 10000.0))
+b_dd = float(bybit_state.get("last_dd_pct", 0.0))
+b_cycles = len(bybit_log_df["timestamp_utc"].unique()) if (not bybit_log_df.empty and "timestamp_utc" in bybit_log_df.columns) else 0
+b1.metric("Bybit Demo Equity (USDT)", f"${b_eq:,.2f}", delta=f"Peak HWM: ${b_pk:,.2f}")
+b2.metric("Demo Drawdown / Guard", f"{b_dd:.2f}% / 5.00%", delta="100% USDT Shield" if b_dd >= 5.0 else "Active Monitoring")
+b3.metric("Logged 4H Audit Cycles", f"{b_cycles}", delta="BTCUSDT | ETHUSDT | SOLUSDT")
+last_ts = str(bybit_log_df["timestamp_utc"].iloc[-1])[:19] + " UTC" if (not bybit_log_df.empty and "timestamp_utc" in bybit_log_df.columns) else "Pending"
+b4.metric("Last GJR-GARCH Sync", last_ts)
+
+if not bybit_log_df.empty:
+    with st.expander("View Live Bybit Demo GJR-GARCH Regime & Execution Log", expanded=True):
+        st.dataframe(bybit_log_df.tail(12).iloc[::-1], width="stretch")
+st.divider()
+
+st.subheader("Legacy Luno NGN Telemetry (Withdrawn & Paused)")
 m1, m2, m3, m4 = st.columns(4)
+
 m1.metric("Total Portfolio Capital", f"â‚¦{total_portfolio_val:,.2f}", delta=f"Peak HWM: â‚¦{hwm_status['peak_value']:,.2f}")
 m2.metric("Cleared Free NGN", f"â‚¦{ngn_balance:,.2f}", delta=f"Drawdown: {hwm_status['active_drawdown_pct']:.2f}%")
 m3.metric("XBTNGN Spot Price", f"â‚¦{float(prices.get('XBT', 0.0)):,.2f}")
@@ -301,4 +332,5 @@ elif app_mode == "SQLite & Autonomous Trade Log":
     ledger_df = fetch_audit_ledger()
     if ledger_df is not None and not ledger_df.empty:
         st.dataframe(ledger_df.tail(50), width="stretch")
+
 
