@@ -47,6 +47,7 @@ class BybitDemoConnector:
             "X-BAPI-TIMESTAMP": ts,
             "X-BAPI-RECV-WINDOW": self.recv_window,
             "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ICIE-Quant/3.1",
         }
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -99,4 +100,5 @@ class BybitDemoConnector:
             "timeInForce": "GTC",
         }
         return self._signed_request("POST", "/v5/order/create", params)
+
 
