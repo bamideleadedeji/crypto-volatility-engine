@@ -1,0 +1,32 @@
+﻿name: ICIE Bybit Demo Volatility Engine
+
+on:
+  schedule:
+    - cron: '15 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-bybit-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install numpy pandas scipy arch
+      - name: Run ICIE Bybit Demo Engine
+        env:
+          BYBIT_DEMO_API_KEY: ${{ secrets.BYBIT_DEMO_API_KEY }}
+          BYBIT_DEMO_API_SECRET: ${{ secrets.BYBIT_DEMO_API_SECRET }}
+        run: python scripts/bybit_demo_engine.py
+      - name: Commit Demo Telemetry
+        run: |
+          git config user.name "ICIE Bybit Demo Bot"
+          git config user.email "icie-demo@https://github.com"
+          git add bybit_demo_state.json bybit_demo_trade_log.csv || true
+          git commit -m "chore(bybit-demo): log GJR-GARCH demo cycle telemetry" || exit 0
+          git push
