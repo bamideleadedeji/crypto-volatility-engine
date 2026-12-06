@@ -6,8 +6,8 @@ import pandas as pd
 from pybit.unified_trading import HTTP
 
 PUBLIC_HOSTS = [
-    "https://" + "api.bybitglobal" + ".com",
     "https://" + "api.bybit" + ".com",
+    "https://" + "api.bybitglobal" + ".com",
 ]
 
 SPOT_SPECS = {
@@ -17,13 +17,12 @@ SPOT_SPECS = {
 }
 
 class BybitDemoConnector:
-    """Bybit V5 Demo Trading Spot API connector using global domain endpoints."""
+    """Bybit V5 Demo Trading Spot API connector with 30s timeout and dual-endpoint resilience."""
 
     def __init__(self, api_key: str, api_secret: str):
         self.api_key = api_key.strip().strip('"').strip("'")
         self.api_secret = api_secret.strip().strip('"').strip("'")
-        self.session = HTTP(demo=True, api_key=self.api_key, api_secret=self.api_secret, recv_window=15000)
-        self.session.endpoint = "https://" + "api-demo." + "bybitglobal" + ".com"
+        self.session = HTTP(demo=True, api_key=self.api_key, api_secret=self.api_secret, recv_window=15000, timeout=30)
 
     def _fetch_public_json(self, path_and_query: str) -> dict:
         last_err = None
@@ -31,7 +30,7 @@ class BybitDemoConnector:
             try:
                 url = f"{host}{path_and_query}"
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ICIE-Quant/3.1"})
-                with urllib.request.urlopen(req, timeout=15) as resp:
+                with urllib.request.urlopen(req, timeout=25) as resp:
                     return json.loads(resp.read().decode("utf-8"))
             except Exception as exc:
                 last_err = exc
@@ -59,9 +58,10 @@ class BybitDemoConnector:
 
     def get_demo_balances(self) -> dict[str, Decimal]:
         try:
+            self.session.endpoint = "https://" + "api-demo.bybit" + ".com"
             res = self.session.get_wallet_balance(accountType="UNIFIED")
         except Exception:
-            self.session.endpoint = "https://" + "api-demo." + "bybitglobal" + ".com"
+            self.session.endpoint = "https://" + "api-demo.bybitglobal" + ".com"
             res = self.session.get_wallet_balance(accountType="UNIFIED")
         if res.get("retCode") != 0:
             raise RuntimeError(f"Bybit Demo wallet error: {res.get('retMsg')}")
@@ -83,5 +83,3 @@ class BybitDemoConnector:
             price=str(price),
             timeInForce="GTC",
         )
-
-
