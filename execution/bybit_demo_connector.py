@@ -23,7 +23,7 @@ class BybitDemoConnector:
         self.api_key = api_key.strip().strip('"').strip("'")
         self.api_secret = api_secret.strip().strip('"').strip("'")
         self.session = HTTP(demo=True, api_key=self.api_key, api_secret=self.api_secret, recv_window=15000)
-        self.session.endpoint = "https://" + "api-demo.bybitglobal" + ".com"
+        self.session.endpoint = "https://" + "api-demo." + "bybitglobal" + ".com"
 
     def _fetch_public_json(self, path_and_query: str) -> dict:
         last_err = None
@@ -61,7 +61,7 @@ class BybitDemoConnector:
         try:
             res = self.session.get_wallet_balance(accountType="UNIFIED")
         except Exception:
-            self.session.endpoint = "https://" + "api-demo.bybit" + ".com"
+            self.session.endpoint = "https://" + "api-demo." + "bybitglobal" + ".com"
             res = self.session.get_wallet_balance(accountType="UNIFIED")
         if res.get("retCode") != 0:
             raise RuntimeError(f"Bybit Demo wallet error: {res.get('retMsg')}")
@@ -83,4 +83,5 @@ class BybitDemoConnector:
             price=str(price),
             timeInForce="GTC",
         )
+
 
