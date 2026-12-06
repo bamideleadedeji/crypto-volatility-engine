@@ -83,3 +83,4 @@ class BybitDemoConnector:
             price=str(price),
             timeInForce="GTC",
         )
+
