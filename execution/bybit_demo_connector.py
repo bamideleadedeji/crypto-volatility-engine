@@ -15,7 +15,7 @@ def _doh_resolve(host: str) -> str:
         return _DOH_CACHE[host]
     try:
         req = urllib.request.Request(
-            f"https://1.1.1{host}&type=A",
+            f"https://" + "1.1.1.1" + "/dns-query?name=" + host + "&type=A",
             headers={"Accept": "application/dns-json", "User-Agent": "ICIE-Quant/3.1"},
         )
         with urllib.request.urlopen(req, timeout=8) as resp:
@@ -108,3 +108,4 @@ class BybitDemoConnector:
             price=str(price),
             timeInForce="GTC",
         )
+
