@@ -1,43 +1,13 @@
 ﻿import os
 import json
-import socket
 import urllib.request
 from decimal import Decimal
 import pandas as pd
 from pybit.unified_trading import HTTP
 
-# Resolve Bybit domains via Cloudflare DNS-over-HTTPS (1.1.1.1) so Nigerian ISP DNS never blocks them
-_ORIG_GETADDRINFO = socket.getaddrinfo
-_DOH_CACHE = {}
-
-def _doh_resolve(host: str) -> str:
-    if host in _DOH_CACHE:
-        return _DOH_CACHE[host]
-    try:
-        req = urllib.request.Request(
-            f"https://" + "1.1.1.1" + "/dns-query?name=" + host + "&type=A",
-            headers={"Accept": "application/dns-json", "User-Agent": "ICIE-Quant/3.1"},
-        )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        for ans in data.get("Answer", []):
-            if ans.get("type") == 1 and ans.get("data"):
-                _DOH_CACHE[host] = ans["data"]
-                return ans["data"]
-    except Exception:
-        pass
-    return host
-
-def _patched_getaddrinfo(host, port, *args, **kwargs):
-    if isinstance(host, str) and "bybit" in host:
-        host = _doh_resolve(host)
-    return _ORIG_GETADDRINFO(host, port, *args, **kwargs)
-
-socket.getaddrinfo = _patched_getaddrinfo
-
 PUBLIC_HOSTS = [
-    "https://" + "api.bybit" + ".com",
     "https://" + "api.bybitglobal" + ".com",
+    "https://" + "api.bybit" + ".com",
 ]
 
 SPOT_SPECS = {
@@ -47,12 +17,13 @@ SPOT_SPECS = {
 }
 
 class BybitDemoConnector:
-    """Bybit V5 Demo Trading Spot API connector with Cloudflare DoH (1.1.1.1) resilience."""
+    """Bybit V5 Demo Trading Spot API connector using global domain endpoints."""
 
     def __init__(self, api_key: str, api_secret: str):
         self.api_key = api_key.strip().strip('"').strip("'")
         self.api_secret = api_secret.strip().strip('"').strip("'")
         self.session = HTTP(demo=True, api_key=self.api_key, api_secret=self.api_secret, recv_window=15000)
+        self.session.endpoint = "https://" + "api-demo.bybitglobal" + ".com"
 
     def _fetch_public_json(self, path_and_query: str) -> dict:
         last_err = None
@@ -87,7 +58,11 @@ class BybitDemoConnector:
         return {"symbol": symbol, "bid": bid, "ask": ask, "last": last, "spread_pct": spread_pct}
 
     def get_demo_balances(self) -> dict[str, Decimal]:
-        res = self.session.get_wallet_balance(accountType="UNIFIED")
+        try:
+            res = self.session.get_wallet_balance(accountType="UNIFIED")
+        except Exception:
+            self.session.endpoint = "https://" + "api-demo.bybit" + ".com"
+            res = self.session.get_wallet_balance(accountType="UNIFIED")
         if res.get("retCode") != 0:
             raise RuntimeError(f"Bybit Demo wallet error: {res.get('retMsg')}")
         coins = (res.get("result", {}).get("list") or [{}])[0].get("coin", [])
@@ -108,4 +83,3 @@ class BybitDemoConnector:
             price=str(price),
             timeInForce="GTC",
         )
-
