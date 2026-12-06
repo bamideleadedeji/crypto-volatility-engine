@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install dependencies
-        run: pip install numpy pandas scipy arch
+        run: pip install numpy pandas scipy arch pybit
       - name: Run ICIE Bybit Demo Engine
         env:
           BYBIT_DEMO_API_KEY: ${{ secrets.BYBIT_DEMO_API_KEY }}
@@ -28,5 +28,5 @@ jobs:
           git config user.name "ICIE Bybit Demo Bot"
           git config user.email "icie-demo@https://github.com"
           git add bybit_demo_state.json bybit_demo_trade_log.csv || true
-          git commit -m "chore(bybit-demo): log GJR-GARCH demo cycle telemetry" || exit 0
+          git commit -m "chore(bybit-demo): log 4h GJR-GARCH demo cycle telemetry" || exit 0
           git push
