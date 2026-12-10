@@ -1,4 +1,4 @@
-﻿import os
+import os
 import sys
 import csv
 import json
@@ -25,10 +25,11 @@ MIN_ORDER_USDT = Decimal("10.00")
 STATE_FILE = "bybit_demo_state.json"
 LOG_CSV = "bybit_demo_trade_log.csv"
 
+
 def evaluate_gjr_garch_bybit(connector: BybitDemoConnector, symbol: str) -> dict:
     df = connector.get_public_klines(symbol, interval="60", limit=360)
     if df.empty or len(df) < 60:
-        return {"safe_to_buy": False, "ann_vol": 9.99, "cf_var_24h": 1.0, "ret_24h": 0.0, "reason": "Insufficient klines"}
+        return {"safe_to_buy": False, "ann_vol": 9.99, "cf_var_24h": 0.04, "ret_24h": 0.0, "reason": "Insufficient klines"}
     closes = df["close"].astype(float)
     ret_24h = float((closes.iloc[-1] / closes.iloc[-25]) - 1.0) if len(closes) >= 25 else 0.0
     sma_24h = float(closes.tail(24).mean())
@@ -49,11 +50,12 @@ def evaluate_gjr_garch_bybit(connector: BybitDemoConnector, symbol: str) -> dict
     k = float(std_resid.kurt()) if len(std_resid) > 10 else 0.0
     z = norm.ppf(0.95)
     z_cf = z + (1.0 / 6.0) * (z**2 - 1.0) * s + (1.0 / 24.0) * (z**3 - 3.0 * z) * k - (1.0 / 36.0) * (2.0 * z**3 - 5.0 * z) * (s**2)
-    cf_var_24h = float(max(0.0, z_cf * sigma_24h))
+    cf_var_24h = float(max(0.01, z_cf * sigma_24h))
 
     safe = (ann_vol <= MAX_BUY_ANN_VOL) and (cf_var_24h <= MAX_CF_VAR_24H) and (ret_24h >= MIN_BUY_24H_RET) and (float(closes.iloc[-1]) >= sma_24h)
     reason = f"AnnVol={ann_vol*100:.1f}%, CF_VaR24h={cf_var_24h*100:.2f}%, Ret24h={ret_24h*100:+.2f}%"
     return {"safe_to_buy": safe, "ann_vol": ann_vol, "cf_var_24h": cf_var_24h, "ret_24h": ret_24h, "reason": reason}
+
 
 def append_csv(row: list) -> None:
     exists = os.path.exists(LOG_CSV)
@@ -62,6 +64,7 @@ def append_csv(row: list) -> None:
         if not exists:
             w.writerow(["timestamp_utc", "symbol", "side", "qty", "price_usdt", "notional_usdt", "total_equity_usdt", "status"])
         w.writerow(row)
+
 
 def main() -> None:
     key = os.environ.get("BYBIT_DEMO_API_KEY", "").strip()
@@ -76,23 +79,26 @@ def main() -> None:
     vals = {c: bals[c] * tickers[c]["last"] for c in ["BTC", "ETH", "SOL"]}
     total_eq = bals["USDT"] + sum(vals.values())
 
-    state = {"peak_equity": float(total_eq)}
+    state = {"peak_equity": float(total_eq), "positions": {}}
     if os.path.exists(STATE_FILE):
         try:
-            state = json.load(open(STATE_FILE, encoding="utf-8"))
+            loaded = json.load(open(STATE_FILE, encoding="utf-8"))
+            state.update(loaded)
         except Exception:
             pass
+    if "positions" not in state or not isinstance(state["positions"], dict):
+        state["positions"] = {}
+
     peak = max(float(state.get("peak_equity", 0.0)), float(total_eq))
     dd_pct = ((peak - float(total_eq)) / peak * 100.0) if peak > 0 else 0.0
     state["peak_equity"] = round(peak, 4)
     state["last_equity"] = round(float(total_eq), 4)
     state["last_dd_pct"] = round(dd_pct, 2)
-    json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), indent=2)
 
     now_utc = datetime.now(timezone.utc).isoformat()
     logger.info(f"[BYBIT DEMO AUDIT] Equity: ${total_eq:,.2f} USDT | Free USDT: ${bals['USDT']:,.2f} | Peak: ${peak:,.2f} | DD: {dd_pct:.2f}%")
 
-    # 1. Hard 5% HWM Stop-Loss to USDT
+    # 1. Hard 5% Portfolio HWM Stop-Loss to USDT
     if dd_pct >= HWM_STOP_DD_PCT:
         logger.warning(f"[HWM STOP-LOSS] Drawdown {dd_pct:.2f}% >= {HWM_STOP_DD_PCT}%. Liquidating spot holdings to USDT.")
         for c in ["BTC", "ETH", "SOL"]:
@@ -103,27 +109,63 @@ def main() -> None:
             if qty >= spec["min_qty"] and notional >= MIN_ORDER_USDT:
                 res = conn.place_spot_limit_order(spec["pair"], "SELL", qty, px)
                 append_csv([now_utc, spec["pair"], "SELL_HWM_STOP", str(qty), float(px), float(notional), float(total_eq), f"RET:{res.get('retCode')}"])
+            state["positions"].pop(c, None)
+        json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), indent=2)
         append_csv([now_utc, "PORTFOLIO", "HOLD_USDT", "0", 0.0, float(total_eq), float(total_eq), f"HWM_SHIELD_ACTIVE ({dd_pct:.2f}% DD)"])
         return
 
-    # 2. Evaluate GJR-GARCH Regime & Rebalance
+    # 2. Evaluate GJR-GARCH Regime, Dynamic CF-VaR Profit Lock & Rebalance
     for c in ["BTC", "ETH", "SOL"]:
         spec = SPOT_SPECS[c]
         pair = spec["pair"]
         reg = evaluate_gjr_garch_bybit(conn, pair)
+        last_px = float(tickers[c]["last"])
+        cur_val = vals[c]
+
+        # Dynamic CF-VaR Trailing Profit Lock for active spot positions
+        if cur_val >= MIN_ORDER_USDT:
+            pos_meta = state["positions"].get(c, {"entry_price": last_px, "peak_price": last_px})
+            entry_px = float(pos_meta.get("entry_price", last_px))
+            peak_px = max(float(pos_meta.get("peak_price", last_px)), last_px)
+            state["positions"][c] = {"entry_price": round(entry_px, 4), "peak_price": round(peak_px, 4)}
+
+            cf_var = reg["cf_var_24h"]
+            peak_gain_pct = (peak_px - entry_px) / max(entry_px, 1e-8)
+            cur_gain_pct = (last_px - entry_px) / max(entry_px, 1e-8)
+            pullback_pct = (peak_px - last_px) / max(peak_px, 1e-8)
+
+            arm_thresh = 0.75 * cf_var
+            trail_stop = 0.45 * cf_var
+            min_locked_gain = 0.25 * cf_var
+
+            if peak_gain_pct >= arm_thresh and pullback_pct >= trail_stop and cur_gain_pct >= min_locked_gain:
+                qty = bals[c].quantize(spec["qty_step"], rounding=ROUND_DOWN)
+                px = tickers[c]["bid"].quantize(spec["px_tick"], rounding=ROUND_DOWN)
+                notional = qty * px
+                if qty >= spec["min_qty"] and notional >= MIN_ORDER_USDT:
+                    res = conn.place_spot_limit_order(pair, "SELL", qty, px)
+                    logger.info(f"[{pair}] DYNAMIC CF-VAR PROFIT LOCK TRIGGERED: Entry=${entry_px:,.2f}, Peak=${peak_px:,.2f}, Exit=${float(px):,.2f} (+{cur_gain_pct*100:.2f}%)")
+                    append_csv([now_utc, pair, "SELL_PROFIT_LOCK", str(qty), float(px), float(notional), float(total_eq), f"LOCKED_+{cur_gain_pct*100:.2f}%_RET:{res.get('retCode')}"])
+                    state["positions"].pop(c, None)
+                    continue
+        else:
+            state["positions"].pop(c, None)
+
         target_usd = total_eq * TARGET_WEIGHTS[c]
-        diff_usd = target_usd - vals[c]
-        logger.info(f"[{pair}] Val=${vals[c]:,.2f} vs Target=${target_usd:,.2f} | SafeToBuy={reg['safe_to_buy']} | {reg['reason']}")
+        diff_usd = target_usd - cur_val
+        logger.info(f"[{pair}] Val=${cur_val:,.2f} vs Target=${target_usd:,.2f} | SafeToBuy={reg['safe_to_buy']} | {reg['reason']}")
 
         if diff_usd > (total_eq * DRIFT_BAND) and diff_usd >= MIN_ORDER_USDT:
             if not reg["safe_to_buy"]:
-                append_csv([now_utc, pair, "HOLD_USDT", "0", float(tickers[c]["last"]), float(total_eq), float(total_eq), f"GARCH_HOLD: {reg['reason']}"])
+                append_csv([now_utc, pair, "HOLD_USDT", "0", last_px, float(total_eq), float(total_eq), f"GARCH_HOLD: {reg['reason']}"])
                 continue
             spend = min(diff_usd, bals["USDT"] * Decimal("0.98"))
             px = tickers[c]["ask"].quantize(spec["px_tick"], rounding=ROUND_DOWN)
             qty = (spend / px).quantize(spec["qty_step"], rounding=ROUND_DOWN)
             if qty >= spec["min_qty"] and (qty * px) >= MIN_ORDER_USDT:
                 res = conn.place_spot_limit_order(pair, "BUY", qty, px)
+                if res.get("retCode") == 0:
+                    state["positions"][c] = {"entry_price": float(px), "peak_price": float(px)}
                 append_csv([now_utc, pair, "BUY", str(qty), float(px), float(qty * px), float(total_eq), f"RET:{res.get('retCode')}"])
         elif diff_usd < -(total_eq * DRIFT_BAND) and abs(diff_usd) >= MIN_ORDER_USDT:
             px = tickers[c]["bid"].quantize(spec["px_tick"], rounding=ROUND_DOWN)
@@ -131,6 +173,9 @@ def main() -> None:
             if qty >= spec["min_qty"] and (qty * px) >= MIN_ORDER_USDT:
                 res = conn.place_spot_limit_order(pair, "SELL", qty, px)
                 append_csv([now_utc, pair, "SELL", str(qty), float(px), float(qty * px), float(total_eq), f"RET:{res.get('retCode')}"])
+
+    json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), indent=2)
+
 
 if __name__ == "__main__":
     main()
