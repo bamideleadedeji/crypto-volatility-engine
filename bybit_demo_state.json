@@ -1,5 +1,11 @@
 {
   "peak_equity": 10326.8792,
-  "last_equity": 10035.8668,
-  "last_dd_pct": 2.82
+  "positions": {
+    "BTC": {
+      "entry_price": 47837.7,
+      "peak_price": 47837.7
+    }
+  },
+  "last_equity": 10026.0021,
+  "last_dd_pct": 2.91
 }
