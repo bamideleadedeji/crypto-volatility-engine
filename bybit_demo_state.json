@@ -7,13 +7,13 @@
     },
     "ETH": {
       "entry_price": 1459.91,
-      "peak_price": 1488.24
+      "peak_price": 1488.37
     },
     "SOL": {
       "entry_price": 57.5,
-      "peak_price": 58.04
+      "peak_price": 58.12
     }
   },
-  "last_equity": 9990.7377,
-  "last_dd_pct": 3.26
+  "last_equity": 10025.653,
+  "last_dd_pct": 2.92
 }
