@@ -1,19 +1,6 @@
 {
   "peak_equity": 10326.8792,
-  "positions": {
-    "BTC": {
-      "entry_price": 47837.7,
-      "peak_price": 48427.1
-    },
-    "ETH": {
-      "entry_price": 1459.91,
-      "peak_price": 1488.37
-    },
-    "SOL": {
-      "entry_price": 57.5,
-      "peak_price": 58.12
-    }
-  },
-  "last_equity": 9901.1433,
-  "last_dd_pct": 4.12
+  "positions": {},
+  "last_equity": 9809.751,
+  "last_dd_pct": 5.01
 }
